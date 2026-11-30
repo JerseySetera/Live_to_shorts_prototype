@@ -1,0 +1,17 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+SQLAlchemy>=2.0
+pydantic>=2.6
+Jinja2>=3.1
+python-multipart>=0.0.9
+python-dotenv>=1.0
+Pillow>=10.0
+
+# --- Optional: local speech to text (manual fallback exists) ---
+# faster-whisper>=1.0
+
+# --- Optional: local LLM highlight suggestions (manual fallback exists) ---
+# (Ollama is an external local program: https://ollama.com — no pip package needed)
+
+# --- Development ---
+pytest>=8.0

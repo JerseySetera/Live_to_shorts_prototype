@@ -1,0 +1,418 @@
+{% extends "base.html" %}
+{% block content %}
+{% from "_trail.html" import crumbs %}
+{{ crumbs([('Dashboard', '/'), ('Projects', '/projects'), (project.project_name, None)]) }}
+
+{# ---------------------------------------------------------------- header #}
+<div class="card section">
+  <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start">
+    <div style="flex:1; min-width:260px">
+      <div class="clip-meta" style="margin-bottom:6px">
+        <span class="pill {{ project.status | status_class }}">{{ project.status.replace('_',' ') }}</span>
+        {% if project.is_demo %}<span class="pill badge-demo">demo data</span>{% endif %}
+        <span class="pill pill-info">{{ project.language }}</span>
+        <span class="pill">{{ project.product_category }}</span>
+      </div>
+      <h2 style="font-size:1.35rem">{{ project.project_name }}</h2>
+      <div class="muted small">
+        {{ project.client.name if project.client else 'No client linked' }}
+        {% if project.client and project.client.contact %} · {{ project.client.contact }}{% endif %}
+      </div>
+      <div class="tiny faint" style="margin-top:4px">
+        Created {{ project.created_at | fmt_date(true) }} · Updated {{ project.updated_at | fmt_date(true) }}
+        {% if project.delivered_at %} · Delivered {{ project.delivered_at | fmt_date(true) }}{% endif %}
+      </div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap">
+      <a class="btn" href="/projects/{{ project.id }}/upload">1 · Upload</a>
+      <a class="btn" href="/projects/{{ project.id }}/clips">2 · Clip editor</a>
+      <a class="btn btn-primary" href="/projects/{{ project.id }}/clips">Review clips →</a>
+    </div>
+  </div>
+
+  <div class="steps" style="margin-top:16px; margin-bottom:0">
+    {% set has_video = project.source_video_path %}
+    {% set has_trans = transcript is not none %}
+    {% set has_cands = stats.candidates > 0 %}
+    {% set has_10 = stats.selected >= 10 %}
+    {% set has_render = stats.rendered + stats.approved >= 10 %}
+    {% set has_approved = stats.approved >= 10 %}
+    <span class="step {{ 'done' if has_video else 'current' }}"><b>1</b> Upload</span>
+    <span class="step {{ 'done' if has_trans else ('current' if has_video else '') }}"><b>2</b> Transcribe</span>
+    <span class="step {{ 'done' if has_cands else ('current' if has_trans else '') }}"><b>3</b> Highlights</span>
+    <span class="step {{ 'done' if has_10 else ('current' if has_cands else '') }}"><b>4</b> Select 10</span>
+    <span class="step {{ 'done' if has_render else ('current' if has_10 else '') }}"><b>5</b> Render</span>
+    <span class="step {{ 'done' if has_approved else ('current' if has_render else '') }}"><b>6</b> Approve 10</span>
+    <span class="step {{ 'done' if project.status == 'DELIVERED' else ('current' if has_approved else '') }}"><b>7</b> Deliver ZIP</span>
+  </div>
+</div>
+
+<div class="grid grid-3">
+  {# =========================================================== left ===== #}
+  <div class="span-2">
+
+    {# ------------------------------------------------------ recording --- #}
+    <div class="card section">
+      <div class="card-head">
+        <h2>Source recording</h2>
+        <a class="btn btn-sm" href="/projects/{{ project.id }}/upload">
+          {{ 'Replace / re-check' if has_video else 'Upload recording' }}
+        </a>
+      </div>
+      {% if has_video %}
+      <div style="display:flex; gap:16px; flex-wrap:wrap">
+        {% if thumb_exists %}
+        <img class="thumb" style="width:260px; flex:0 0 260px"
+             src="/media/thumbnails/project_{{ project.id }}.jpg" alt="Video thumbnail">
+        {% else %}
+        <div class="empty" style="width:260px; flex:0 0 260px; padding:24px">No thumbnail</div>
+        {% endif %}
+        <div style="flex:1; min-width:240px">
+          <dl class="kv">
+            <dt>File</dt><dd class="mono tiny">{{ project.source_video_path.split('\\')[-1].split('/')[-1] }}</dd>
+            <dt>Duration</dt><dd>{{ project.source_duration | fmt_duration }}
+              <span class="tiny faint">(limit 60:00)</span></dd>
+            <dt>Path</dt><dd class="mono tiny faint">{{ project.source_video_path }}</dd>
+            <dt>Permission</dt>
+            <dd>{% if project.source_permission %}<span class="pill pill-ok">confirmed</span>{% else %}<span class="pill pill-err">not confirmed</span>{% endif %}</dd>
+            <dt>Music rights</dt>
+            <dd>{% if project.music_rights_confirmed %}<span class="pill pill-ok">confirmed</span>{% else %}<span class="pill pill-err">not confirmed</span>{% endif %}</dd>
+          </dl>
+        </div>
+      </div>
+      {% else %}
+      <div class="empty">
+        <strong>No recording uploaded yet</strong>
+        MP4 / MOV / WebM up to 60 minutes. The original file is stored in <span class="mono">data/uploads/</span> and never overwritten.
+        <div style="margin-top:12px"><a class="btn btn-primary" href="/projects/{{ project.id }}/upload">Upload recording</a></div>
+      </div>
+      {% endif %}
+    </div>
+
+    {# ------------------------------------------------------ transcript --- #}
+    <div class="card section">
+      <div class="card-head">
+        <h2>Transcript</h2>
+        {% if transcript %}
+        <div class="clip-meta">
+          <span class="pill pill-info">{{ transcript.origin }}</span>
+          <span class="pill">saved {{ transcript.created_at | fmt_date }}</span>
+        </div>
+        {% endif %}
+      </div>
+
+      {% if transcript %}
+        {% if transcript.origin == 'demo' %}
+        <div class="note note-warn" style="margin-bottom:10px">
+          <strong>DEMO transcript</strong> — synthetic sample text that ships with the demo data.
+          It is not the output of a speech-to-text model.
+        </div>
+        {% endif %}
+        <div class="note note-ok" style="margin-bottom:10px">
+          Transcript ready (origin: <strong>{{ transcript.origin }}</strong>).
+          {% if transcript.origin == 'manual' %} Segment timing is <strong>estimated</strong> from the pasted text.{% endif %}
+        </div>
+        <div class="card-tight" style="background:var(--bg-soft); border:1px solid var(--border); border-radius:10px; max-height:170px; overflow:auto">
+          <p class="small muted" style="margin:0">{{ transcript_preview }}</p>
+        </div>
+        <div class="clip-actions" style="margin-top:10px">
+          {% if not has_cands %}
+          <form method="post" action="/projects/{{ project.id }}/highlights">
+            <button class="btn btn-primary" {% if not ollama.available %}disabled{% endif %}>
+              ✨ Suggest highlights (local Ollama)
+            </button>
+          </form>
+          {% endif %}
+          <details class="disclosure" style="flex:1">
+            <summary>Paste transcript / import SRT</summary>
+            <div class="disclosure-body">
+              <form method="post" action="/projects/{{ project.id }}/transcript/manual">
+                <div class="field">
+                  <label>Paste plain text transcript</label>
+                  <textarea name="transcript_text" rows="4" placeholder="Paste the transcript text here…"></textarea>
+                  <div class="field-hint">Segment timing is estimated evenly across the recording.</div>
+                </div>
+                <button class="btn" type="submit">Save pasted transcript</button>
+              </form>
+              <hr style="border:none; border-top:1px solid var(--border); margin:14px 0">
+              <form method="post" action="/projects/{{ project.id }}/transcript/srt">
+                <div class="field">
+                  <label>Import an .srt file</label>
+                  <input type="file" name="srt_file" accept=".srt" required>
+                </div>
+                <button class="btn" type="submit">Import SRT</button>
+              </form>
+            </div>
+          </details>
+          <form method="post" action="/projects/{{ project.id }}/transcript/delete"
+                data-confirm="Delete the stored transcript for this project?">
+            <button class="btn btn-danger btn-sm">Delete transcript</button>
+          </form>
+        </div>
+
+      {% else %}
+        <div class="grid grid-2">
+          <div>
+            {% if whisper.available %}
+            <div class="note note-ok" style="margin-bottom:10px">
+              <strong>faster-whisper is installed.</strong> Transcription runs fully locally on this machine.
+              The first run downloads the model once ({{ settings.whisper_model }}) then works offline.
+            </div>
+            {% else %}
+            <div class="note note-warn" style="margin-bottom:10px">
+              <strong>faster-whisper is not installed</strong>, so automatic transcription is unavailable.
+              You can continue manually — paste the transcript or import an SRT below. Nothing is sent to the cloud either way.
+            </div>
+            {% endif %}
+            <form method="post" action="/projects/{{ project.id }}/transcribe">
+              <button class="btn btn-primary btn-block" {% if not whisper.available or not has_video %}disabled{% endif %}>
+                🎙 Transcribe locally
+              </button>
+            </form>
+            <div class="field-hint" style="margin-top:8px">
+              Runs as background job #transcribe — progress appears in the Jobs panel.
+            </div>
+          </div>
+          <div>
+            <form method="post" action="/projects/{{ project.id }}/transcript/manual">
+              <div class="field">
+                <label>Paste plain text transcript</label>
+                <textarea name="transcript_text" rows="4" placeholder="Paste the transcript text here…"></textarea>
+              </div>
+              <button class="btn" type="submit">Use pasted text</button>
+            </form>
+            <form method="post" action="/projects/{{ project.id }}/transcript/srt" style="margin-top:10px">
+              <div class="field">
+                <label>Import an .srt file</label>
+                <input type="file" name="srt_file" accept=".srt" required>
+              </div>
+              <button class="btn" type="submit">Import SRT</button>
+            </form>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+
+    {# ------------------------------------------------------ highlights ---- #}
+    <div class="card section">
+      <div class="card-head">
+        <h2>Highlight candidates <span class="faint small">({{ stats.candidates }} candidates · {{ stats.selected }} selected)</span></h2>
+        <div class="clip-meta">
+          <a class="btn btn-sm" href="/projects/{{ project.id }}/clips">Open clip editor</a>
+          {% if stats.candidates %}
+          <form method="post" action="/projects/{{ project.id }}/highlights/discard"
+                data-confirm="Remove all unselected candidate clips?">
+            <button class="btn btn-sm btn-danger">Discard candidates</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if not transcript %}
+        <div class="empty"><strong>Transcript required</strong>Add a transcript first — highlight detection works from the transcript text and timestamps.</div>
+      {% else %}
+        {% if not ollama.available %}
+        <div class="note note-warn" style="margin-bottom:12px">
+          <strong>Ollama is offline</strong> ({{ ollama.message }})<br>
+          You can still add candidate clips manually in the clip editor — the manual workflow is fully supported.
+        </div>
+        {% endif %}
+
+        <div class="grid grid-2">
+          <div>
+            <form method="post" action="/projects/{{ project.id }}/highlights">
+              <button class="btn btn-primary btn-block" {% if not ollama.available %}disabled{% endif %}>
+                ✨ Suggest 15–20 candidates (local LLM)
+              </button>
+            </form>
+            <div class="field-hint" style="margin-top:8px">
+              Sends transcript segments to <span class="mono">{{ settings.ollama_model }}</span> on
+              <span class="mono">{{ settings.ollama_url }}</span> only. Suggestions are validated against the
+              transcript: invented quotes are dropped, timestamps are clamped to 15–45 s.
+            </div>
+          </div>
+          <div class="note">
+            <strong>Manual alternative</strong><br>
+            In the clip editor, set start/end timestamps and add a candidate yourself.
+            Works with zero AI dependencies.
+            {% if stats.candidates == 0 %}<div style="margin-top:8px"><a class="btn btn-sm" href="/projects/{{ project.id }}/clips">Add a clip manually</a></div>{% endif %}
+          </div>
+        </div>
+      {% endif %}
+    </div>
+
+    {# ------------------------------------------------------ clips -------- #}
+    <div class="card section">
+      <div class="card-head">
+        <h2>Delivery set</h2>
+        <a class="btn btn-sm btn-primary" href="/projects/{{ project.id }}/clips">Open clip editor →</a>
+      </div>
+      <div class="grid grid-4">
+        <div class="stat card-tight"><div class="stat-label">Selected</div><div class="stat-value" style="font-size:1.4rem">{{ stats.selected }}/10</div></div>
+        <div class="stat card-tight"><div class="stat-label">Rendered</div><div class="stat-value" style="font-size:1.4rem">{{ stats.rendered }}</div></div>
+        <div class="stat card-tight"><div class="stat-label">Approved</div><div class="stat-value" style="font-size:1.4rem">{{ stats.approved }}/10</div></div>
+        <div class="stat card-tight"><div class="stat-label">Rejected</div><div class="stat-value" style="font-size:1.4rem">{{ stats.rejected }}</div></div>
+      </div>
+      {% if stats.selected > 0 %}
+      <div class="table-wrap" style="margin-top:12px">
+        <table>
+          <thead><tr><th>#</th><th>Clip</th><th>Range</th><th class="num">Duration</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for c in clips if c.status in ['SELECTED','RENDERED','APPROVED'] %}
+            <tr>
+              <td class="mono">{{ loop.index }}</td>
+              <td><a href="/projects/{{ project.id }}/clips#clip-{{ c.id }}">{{ c.title }}</a>
+                <div class="tiny faint">{{ c.category }}</div></td>
+              <td class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</td>
+              <td class="num mono">{{ c.duration | fmt_duration }}</td>
+              <td><span class="pill {{ c.status | status_class }}">{{ c.status }}</span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {# ========================================================== right ===== #}
+  <div>
+    <div class="card section">
+      <div class="card-head">
+        <h2>Processing jobs</h2>
+        <span class="card-sub">live</span>
+      </div>
+      <div id="project-jobs" data-jobs-url="/partials/jobs/{{ project.id }}" data-jobs-interval="2500">
+        <div class="note">Loading…</div>
+      </div>
+    </div>
+
+    <div class="card section">
+      <div class="card-head"><h2>Status</h2></div>
+      <div class="clip-meta" style="margin-bottom:10px" id="status-pills"
+           hx-get="/partials/status/{{ project.id }}" hx-trigger="every 4s" hx-swap="innerHTML">
+        <span class="pill {{ project.status | status_class }}">{{ project.status.replace('_',' ') }}</span>
+      </div>
+      {% if next_statuses %}
+      <form method="post" action="/projects/{{ project.id }}/status">
+        <div class="field">
+          <label>Move to</label>
+          <select name="status">
+            {% for s in next_statuses %}<option value="{{ s }}">{{ s.replace('_',' ') }}</option>{% endfor %}
+          </select>
+        </div>
+        <button class="btn btn-block" type="submit">Change status</button>
+        <div class="field-hint" style="margin-top:6px">Invalid transitions are rejected by the server.</div>
+      </form>
+      {% else %}
+      <div class="field-hint">No further transitions from <strong>{{ project.status }}</strong>.</div>
+      {% endif %}
+    </div>
+
+    <div class="card section">
+      <div class="card-head"><h2>Delivery</h2></div>
+      {% if stats.approved >= 10 %}
+        <div class="note note-ok" style="margin-bottom:10px"><strong>10 clips approved</strong> — ready to package.</div>
+        <form method="post" action="/projects/{{ project.id }}/deliver">
+          <div class="field">
+            <label>Delivery note (optional)</label>
+            <input type="text" name="notes" placeholder="e.g. sent via Drive link">
+          </div>
+          <button class="btn btn-primary btn-block">Build delivery ZIP</button>
+        </form>
+      {% else %}
+        <div class="note">
+          <strong>{{ stats.approved }}/10 approved</strong><br>
+          Every clip needs human approval before delivery. Rejected clips never enter the package.
+          <div style="margin-top:8px"><a class="btn btn-sm" href="/deliveries">Go to deliveries</a></div>
+        </div>
+      {% endif %}
+    </div>
+
+    <details class="disclosure section">
+      <summary>Edit project</summary>
+      <div class="disclosure-body">
+        <form method="post" action="/projects/{{ project.id }}" style="padding-top:10px">
+          <div class="field">
+            <label>Project name <span class="req">*</span></label>
+            <input type="text" name="project_name" value="{{ project.project_name }}" required>
+          </div>
+          <div class="field">
+            <label>Client</label>
+            <select name="client_id">
+              <option value="">— none —</option>
+              {% for c in clients %}
+              <option value="{{ c.id }}" {% if project.client_id == c.id %}selected{% endif %}>{{ c.name }}</option>
+              {% endfor %}
+            </select>
+            <div class="field-hint">…or create a new one:</div>
+            <div class="field-row" style="margin-top:6px">
+              <input type="text" name="new_client_name" placeholder="New client name">
+              <input type="text" name="new_client_contact" placeholder="Contact">
+            </div>
+          </div>
+          <div class="field">
+            <label>Product category</label>
+            <select name="product_category">
+              {% for cat in categories %}
+              <option value="{{ cat }}" {% if project.product_category == cat %}selected{% endif %}>{{ cat }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Product description</label>
+            <textarea name="product_details" rows="3">{{ project.product_details }}</textarea>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label>Language</label>
+              <select name="language">
+                {% for l in languages %}<option value="{{ l }}" {% if project.language == l %}selected{% endif %}>{{ l }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label>Package price</label>
+              <input type="number" name="package_price" step="0.01" min="0" value="{{ project.package_price }}">
+            </div>
+          </div>
+          <div class="field">
+            <label>Deadline</label>
+            <input type="date" name="deadline" value="{{ project.deadline.strftime('%Y-%m-%d') if project.deadline else '' }}">
+          </div>
+          <label class="check">
+            <input type="checkbox" name="source_permission" {% if project.source_permission %}checked{% endif %}>
+            <span>Footage permission confirmed</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" name="music_rights_confirmed" {% if project.music_rights_confirmed %}checked{% endif %}>
+            <span>Music / content rights confirmed</span>
+          </label>
+          <button class="btn btn-primary btn-block" type="submit">Save changes</button>
+        </form>
+      </div>
+    </details>
+
+    <div class="card" style="border-color:rgba(244,105,111,.3)">
+      <div class="card-head"><h2 style="color:#ffb3b6">Danger zone</h2></div>
+      <p class="tiny faint">Deleting removes the project, its clips, jobs, transcript and local media files.</p>
+      <button class="btn btn-danger btn-block" onclick="document.getElementById('del-dialog').showModal()">Delete project</button>
+    </div>
+  </div>
+</div>
+
+<dialog id="del-dialog">
+  <div class="dlg-head"><h3>Delete "{{ project.project_name }}"?</h3></div>
+  <div class="dlg-body">
+    This permanently deletes the project record and every local file it owns
+    (source video, thumbnail, transcripts, rendered clips and delivery ZIPs).
+    This cannot be undone.
+  </div>
+  <div class="dlg-foot">
+    <form method="dialog"><button class="btn">Cancel</button></form>
+    <form method="post" action="/projects/{{ project.id }}/delete">
+      <button class="btn btn-danger" value="delete">Delete permanently</button>
+    </form>
+  </div>
+</dialog>
+
+{% endblock %}

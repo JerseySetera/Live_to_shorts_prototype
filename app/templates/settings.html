@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="grid grid-3">
+  <div class="span-2">
+
+    <div class="card section">
+      <div class="card-head">
+        <h2>Export settings</h2>
+        <span class="pill pill-info">{{ export_size[0] }}×{{ export_size[1] }}</span>
+      </div>
+      <form method="post" action="/settings">
+        <div class="field">
+          <label>Render mode</label>
+          <select name="export_mode">
+            <option value="standard" {% if settings.export_mode == 'standard' %}selected{% endif %}>
+              Standard — 1080×1920 (final delivery)
+            </option>
+            <option value="preview" {% if settings.export_mode == 'preview' %}selected{% endif %}>
+              Preview — 540×960 (faster local drafts)
+            </option>
+          </select>
+          <div class="field-hint">Both modes are 9:16, 30 fps, H.264 + AAC MP4. Preview mode is for quick local checks.</div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label>x264 preset</label>
+            <select name="video_preset">
+              {% for p in ['ultrafast','superfast','veryfast','faster','fast','medium'] %}
+              <option value="{{ p }}" {% if settings.video_preset == p %}selected{% endif %}>{{ p }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>CRF (lower = better quality)</label>
+            <input type="number" name="video_crf" min="14" max="34" value="{{ settings.video_crf }}">
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label>Default language</label>
+            <select name="default_language">
+              {% for l in languages %}<option value="{{ l }}" {% if settings.default_language == l %}selected{% endif %}>{{ l }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Whisper model (used for transcription)</label>
+            <select name="whisper_model">
+              {% for m in whisper_models %}
+              <option value="{{ m }}" {% if settings.whisper_model == m %}selected{% endif %}>{{ m }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Local Ollama model (used for highlight suggestions)</label>
+          <input type="text" name="ollama_model" value="{{ settings.ollama_model }}"
+                 placeholder="llama3.2" list="ollama-models">
+          <datalist id="ollama-models">
+            {% for m in (ollama.get('models') or []) %}<option value="{{ m }}">{% endfor %}
+          </datalist>
+          <div class="field-hint">Endpoint: <span class="mono">{{ settings.ollama_url }}</span> (local only)</div>
+        </div>
+
+        <label class="check">
+          <input type="checkbox" name="burn_subtitles" {% if settings.burn_subtitles %}checked{% endif %}>
+          <span><strong>Burn subtitles</strong> into rendered clips (from the transcript)</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="add_hook_overlay" {% if settings.add_hook_overlay %}checked{% endif %}>
+          <span><strong>Overlay the hook / CTA text</strong> at the top of each rendered clip</span>
+        </label>
+
+        <div class="field-row" style="margin-top:14px">
+          <div class="field">
+            <label>Subtitle caption font size</label>
+            <input type="number" name="subtitle_font_size" min="24" max="120" value="{{ settings.subtitle_font_size or 54 }}">
+            <div class="field-hint">Size of burned-in speech subtitles at bottom.</div>
+          </div>
+          <div class="field">
+            <label>Hook / CTA font size</label>
+            <input type="number" name="hook_font_size" min="24" max="120" value="{{ settings.hook_font_size or 58 }}">
+            <div class="field-hint">Size of top hook / opening CTA text.</div>
+          </div>
+        </div>
+
+        <button class="btn btn-primary" type="submit">Save settings</button>
+      </form>
+    </div>
+
+    <div class="card section">
+      <div class="card-head"><h2>Local storage</h2></div>
+      <dl class="kv">
+        <dt>Data directory</dt><dd class="mono tiny">{{ data_dir }}</dd>
+        <dt>Database</dt><dd class="mono tiny">{{ database_file }}</dd>
+        <dt>Uploads</dt><dd class="mono tiny">data/uploads/</dd>
+        <dt>Thumbnails</dt><dd class="mono tiny">data/thumbnails/</dd>
+        <dt>Transcripts</dt><dd class="mono tiny">data/transcripts/</dd>
+        <dt>Rendered clips</dt><dd class="mono tiny">data/clips/</dd>
+        <dt>Exports (ZIP)</dt><dd class="mono tiny">data/exports/</dd>
+        <dt>Temp</dt><dd class="mono tiny">data/temp/</dd>
+      </dl>
+      <div class="note" style="margin-top:12px">
+        Nothing is uploaded anywhere: the app binds to <span class="mono">127.0.0.1</span> only and there is
+        no cloud storage, cloud database or external API in the default configuration.
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card section">
+      <div class="card-head"><h2>Dependency checks</h2></div>
+      <dl class="kv">
+        <dt>FFmpeg</dt>
+        <dd>{% if ffmpeg.available %}<span class="pill pill-ok">found</span><div class="mono tiny faint">{{ ffmpeg.ffmpeg }}</div>
+            {% else %}<span class="pill pill-err">missing</span><div class="tiny" style="color:#ffb3b6">{{ ffmpeg.message }}</div>{% endif %}</dd>
+        <dt>FFprobe</dt>
+        <dd>{% if ffmpeg.ffprobe %}<span class="pill pill-ok">found</span><div class="mono tiny faint">{{ ffmpeg.ffprobe }}</div>
+            {% else %}<span class="pill pill-err">missing</span>{% endif %}</dd>
+        <dt>faster-whisper</dt>
+        <dd>{% if whisper.available %}<span class="pill pill-ok">installed</span>
+            {% else %}<span class="pill pill-warn">not installed</span><div class="tiny faint">{{ whisper.message }}</div>{% endif %}</dd>
+        <dt>Ollama</dt>
+        <dd>{% if ollama.available %}<span class="pill pill-ok">connected</span>
+            {% else %}<span class="pill pill-warn">offline</span><div class="tiny faint">{{ ollama.message }}</div>{% endif %}</dd>
+        <dt>Application</dt><dd class="mono tiny">v{{ app_version }}</dd>
+      </dl>
+      <div class="note note-warn" style="margin-top:12px">
+        <strong>Manual fallbacks:</strong> without Whisper you can paste a transcript or import an SRT.
+        Without Ollama you can add candidate clips by hand. FFmpeg is the only hard requirement
+        (upload validation and video rendering).
+      </div>
+    </div>
+
+    <div class="card section">
+      <div class="card-head"><h2>FFmpeg setup (Windows)</h2></div>
+      <ol class="small muted" style="padding-left:18px; line-height:1.9; margin:0">
+        <li>Open PowerShell</li>
+        <li><code>winget install Gyan.FFmpeg</code></li>
+        <li>Restart the terminal</li>
+        <li>Re-run <code>python run.py --check</code></li>
+      </ol>
+      <div class="field-hint" style="margin-top:8px">
+        Or unzip a static build and set <span class="mono">LTS_FFMPEG_DIR</span> to its <span class="mono">bin</span> folder.
+      </div>
+    </div>
+
+    <div class="card section">
+      <div class="card-head"><h2>Reset</h2></div>
+      <p class="tiny faint">Puts settings back to factory defaults (does not touch your data).</p>
+      <form method="post" action="/settings/reset" data-confirm="Reset all settings to defaults?">
+        <button class="btn btn-danger btn-block">Reset settings</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

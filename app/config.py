@@ -1,0 +1,312 @@
+"""Central configuration for the local LIVE-to-Shorts prototype.
+
+Everything here is local-only: no cloud storage, no external services.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import threading
+import time
+from pathlib import Path
+
+APP_NAME = "LIVE-to-Shorts"
+APP_VERSION = "1.0.0"
+
+# ---------------------------------------------------------------- folders ----
+BASE_DIR = Path(__file__).resolve().parent.parent  # live-to-shorts/
+APP_DIR = BASE_DIR / "app"
+
+# Optional local .env (see .env.example) - never required, never leaves the machine.
+try:  # python-dotenv is optional
+    from dotenv import load_dotenv
+
+    load_dotenv(BASE_DIR / ".env")
+except Exception:  # noqa: BLE001 - a missing/old dotenv only means "use defaults"
+    pass
+
+# ------------------------------------- Hugging Face model downloads ---------
+# faster-whisper pulls its model from Hugging Face. The Xet transfer backend
+# has no read timeout: its download thread can sit idle for hours holding a
+# file lock on the blob, which wedges the one-at-a-time job queue (observed:
+# a model download stuck at 0 bytes for 11 hours, blocking every render job).
+# Force the classic HTTP path, which honours a hard timeout, so a stalled
+# download fails the job with a real message instead of blocking the queue.
+# setdefault(): an explicit value in .env or the shell still wins.
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
+
+_env_data_dir = os.getenv("LTS_DATA_DIR", "").strip()
+DATA_DIR = Path(_env_data_dir).expanduser().resolve() if _env_data_dir else BASE_DIR / "data"
+
+UPLOADS_DIR = DATA_DIR / "uploads"
+THUMBNAILS_DIR = DATA_DIR / "thumbnails"
+TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
+CLIPS_DIR = DATA_DIR / "clips"
+EXPORTS_DIR = DATA_DIR / "exports"
+TEMP_DIR = DATA_DIR / "temp"
+
+TEMPLATES_DIR = APP_DIR / "templates"
+STATIC_DIR = APP_DIR / "static"
+
+DATABASE_FILE = DATA_DIR / "live_to_shorts.db"
+DATABASE_URL = f"sqlite:///{DATABASE_FILE.as_posix()}"
+
+SETTINGS_FILE = DATA_DIR / "settings.json"
+
+# -------------------------------------------------------------- validation ----
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi"}
+ALLOWED_SRT_EXTENSIONS = {".srt"}
+
+MAX_SOURCE_DURATION_SECONDS = 60 * 60  # 60 minutes
+CLIP_MIN_DURATION = 15  # seconds
+CLIP_MAX_DURATION = 45  # seconds
+MAX_SELECTED_CLIPS = 10
+
+OUTPUT_WIDTH = 1080
+OUTPUT_HEIGHT = 1920
+OUTPUT_FPS = 30
+DEFAULT_PACKAGE_PRICE = 1888.0
+
+LANGUAGES = ["English", "Tagalog", "Taglish", "Other"]
+PRODUCT_CATEGORIES = [
+    "Beauty & Personal Care",
+    "Fashion & Apparel",
+    "Food & Beverage",
+    "Home & Living",
+    "Health & Wellness",
+    "Electronics & Gadgets",
+    "Baby & Kids",
+    "Sports & Outdoors",
+    "Services",
+    "Other",
+]
+
+CLIP_CATEGORIES = [
+    "Product demonstration",
+    "Product benefit",
+    "Customer FAQ",
+    "Product comparison",
+    "Interesting explanation",
+    "Genuine offer",
+]
+
+# --------------------------------------------------------------- settings ----
+DEFAULT_SETTINGS: dict = {
+    "ollama_url": "http://127.0.0.1:11434",
+    "ollama_model": "llama3.2",
+    "ollama_enabled": True,
+    "whisper_model": "small",
+    "whisper_device": "cpu",
+    "whisper_compute_type": "int8",
+    # "standard" = 1080x1920, "preview" = 540x960 (faster local drafts)
+    "export_mode": "standard",
+    "burn_subtitles": True,
+    "add_hook_overlay": True,
+    "video_preset": "veryfast",
+    "video_crf": "20",
+    "default_language": "English",
+    "subtitle_font_size": 54,
+    "hook_font_size": 58,
+}
+
+_settings_lock = threading.Lock()
+
+# Short-lived cache for the Ollama ping (see ollama_check()).
+OLLAMA_CACHE_TTL = 8.0  # seconds
+_ollama_cache_lock = threading.Lock()
+_ollama_cache: dict = {"key": None, "at": 0.0, "value": None}
+
+
+def create_directories() -> None:
+    """Create every local data folder the application needs."""
+    for folder in (
+        DATA_DIR,
+        UPLOADS_DIR,
+        THUMBNAILS_DIR,
+        TRANSCRIPTS_DIR,
+        CLIPS_DIR,
+        EXPORTS_DIR,
+        TEMP_DIR,
+    ):
+        folder.mkdir(parents=True, exist_ok=True)
+
+
+def load_settings() -> dict:
+    """Read data/settings.json, merged over the defaults."""
+    settings = dict(DEFAULT_SETTINGS)
+    try:
+        if SETTINGS_FILE.exists():
+            with SETTINGS_FILE.open("r", encoding="utf-8") as fh:
+                stored = json.load(fh)
+            if isinstance(stored, dict):
+                settings.update({k: v for k, v in stored.items() if k in DEFAULT_SETTINGS})
+    except (OSError, ValueError):
+        pass
+
+    # Environment overrides (see .env.example)
+    if os.getenv("OLLAMA_HOST"):
+        settings["ollama_url"] = os.environ["OLLAMA_HOST"]
+    if os.getenv("OLLAMA_MODEL"):
+        settings["ollama_model"] = os.environ["OLLAMA_MODEL"]
+    if os.getenv("WHISPER_MODEL"):
+        settings["whisper_model"] = os.environ["WHISPER_MODEL"]
+    return settings
+
+
+def save_settings(updates: dict) -> dict:
+    """Merge the given keys into data/settings.json and return the result."""
+    with _settings_lock:
+        settings = load_settings()
+        for key, value in (updates or {}).items():
+            if key in DEFAULT_SETTINGS:
+                settings[key] = value
+        create_directories()
+        with SETTINGS_FILE.open("w", encoding="utf-8") as fh:
+            json.dump(settings, fh, indent=2, ensure_ascii=False)
+    # Settings can change the Ollama URL/model/enabled flag: drop the ping cache.
+    with _ollama_cache_lock:
+        _ollama_cache["key"] = None
+    return settings
+
+
+def output_size() -> tuple[int, int]:
+    """Output resolution for the current export mode."""
+    if load_settings().get("export_mode") == "preview":
+        return 540, 960
+    return OUTPUT_WIDTH, OUTPUT_HEIGHT
+
+
+# ---------------------------------------------------------------- ffmpeg -----
+_COMMON_FFMPEG_DIRS = [
+    r"C:\ffmpeg\bin",
+    r"C:\ffmpeg",
+    r"C:\Program Files\ffmpeg\bin",
+    r"D:\ffmpeg\bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/opt/homebrew/bin",
+]
+
+
+def find_binary(name: str) -> str | None:
+    """Locate ffmpeg/ffprobe on PATH or in a few well known local folders."""
+    env_dir = os.getenv("LTS_FFMPEG_DIR", "").strip()
+    dirs = ([env_dir] if env_dir else []) + _COMMON_FFMPEG_DIRS
+    exe = f"{name}.exe" if os.name == "nt" else name
+
+    for folder in dirs:
+        candidate = Path(folder) / exe
+        if candidate.exists():
+            return str(candidate)
+
+    found = shutil.which(name) or shutil.which(exe)
+    if found:
+        return found
+    for folder in dirs:
+        candidate = Path(folder) / name
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def ffmpeg_info() -> dict:
+    """Startup check used by the Settings page and the /api/health endpoint."""
+    ffmpeg = find_binary("ffmpeg")
+    ffprobe = find_binary("ffprobe")
+    return {
+        "ffmpeg": ffmpeg,
+        "ffprobe": ffprobe,
+        "available": bool(ffmpeg and ffprobe),
+        "message": (
+            "FFmpeg and FFprobe found."
+            if (ffmpeg and ffprobe)
+            else "FFmpeg/FFprobe not found. Install FFmpeg and add it to PATH, "
+            "or set LTS_FFMPEG_DIR (see README)."
+        ),
+    }
+
+
+def whisper_available() -> dict:
+    """faster-whisper is optional; the app must work without it."""
+    try:
+        import faster_whisper  # noqa: F401
+
+        return {"available": True, "message": "faster-whisper is installed."}
+    except Exception as exc:  # pragma: no cover - depends on the machine
+        return {
+            "available": False,
+            "message": f"faster-whisper not installed ({exc.__class__.__name__}). "
+            "You can paste a transcript or import an SRT instead.",
+        }
+
+
+def ollama_check(timeout: float = 1.5, *, force: bool = False) -> dict:
+    """Ping the local Ollama server. Never calls an external service.
+
+    The answer is cached for a few seconds: this runs on *every* page render
+    and htmx partial, and a blocking HTTP ping per request would add latency
+    to every navigation (plus hammer /api/tags in the server log). Settings
+    changes and `force=True` bypass the cache.
+    """
+    settings = load_settings()
+    if not settings.get("ollama_enabled", True):
+        return {"available": False, "model_ready": False, "models": [],
+                "message": "Ollama suggestions disabled in Settings."}
+
+    key = (str(settings.get("ollama_url", "")), str(settings.get("ollama_model", "")))
+    now = time.monotonic()
+    with _ollama_cache_lock:
+        cached = _ollama_cache["value"]
+        if (
+            not force
+            and cached is not None
+            and _ollama_cache["key"] == key
+            and now - _ollama_cache["at"] < OLLAMA_CACHE_TTL
+        ):
+            return dict(cached)
+
+    value = _ollama_probe(settings, timeout)
+    with _ollama_cache_lock:
+        _ollama_cache.update(key=key, at=time.monotonic(), value=value)
+    return dict(value)
+
+
+def _ollama_probe(settings: dict, timeout: float) -> dict:
+    """One actual HTTP ping against the local Ollama server."""
+    url = str(settings.get("ollama_url", "http://127.0.0.1:11434")).rstrip("/")
+    selected = str(settings.get("ollama_model", "") or "")
+    try:
+        import httpx
+
+        resp = httpx.get(f"{url}/api/tags", timeout=timeout)
+        if resp.status_code != 200:
+            return {
+                "available": False, "model_ready": False, "models": [],
+                "message": f"Ollama responded with HTTP {resp.status_code}.",
+            }
+        models = [m.get("name", "") for m in resp.json().get("models", [])]
+        model_ready = bool(selected) and any(
+            m.split(":")[0] == selected.split(":")[0] for m in models
+        )
+        if not models:
+            return {
+                "available": True, "model_ready": False, "models": [],
+                "message": "Ollama is running but no models are pulled. Try: ollama pull llama3.2",
+            }
+        if not model_ready:
+            return {
+                "available": True, "model_ready": False, "models": models,
+                "message": f"Ollama connected. Model '{selected}' is not pulled - using '{models[0]}'. "
+                f"Available: {', '.join(models)}.",
+            }
+        return {"available": True, "model_ready": True, "models": models, "message": "Ollama connected."}
+    except Exception as exc:
+        return {
+            "available": False, "model_ready": False, "models": [],
+            "message": f"Ollama not reachable at {url} ({exc.__class__.__name__}). "
+            "Install/start Ollama to use suggestions, or select highlights manually.",
+        }

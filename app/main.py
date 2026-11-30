@@ -1,0 +1,172 @@
+"""LIVE-to-Shorts - local FastAPI application.
+
+Runs on 127.0.0.1 only. No cloud storage, no cloud database, no external APIs.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlencode
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from app import config
+from app.database import init_db, SessionLocal
+from app.routers import analytics, clips, dashboard, deliveries, processing, projects, settings, uploads
+from app.services import job_service
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger("lts")
+
+MEDIA_EXTENSIONS = {
+    ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi", ".jpg", ".jpeg", ".png",
+    ".srt", ".vtt", ".csv", ".zip", ".txt", ".wav", ".mp3",
+}
+# Never serve the database or config files over HTTP.
+BLOCKED_SUFFIXES = {".db", ".sqlite", ".sqlite3", ".json", ".py", ".pyc", ".log", ".env"}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    config.create_directories()
+    init_db()
+
+    db = SessionLocal()
+    try:
+        recovered = job_service.recover_interrupted(db)
+    finally:
+        db.close()
+
+    ffmpeg = config.ffmpeg_info()
+    whisper = config.whisper_available()
+    ollama = config.ollama_check()
+
+    worker: JobWorker | None = None
+    if os.getenv("LTS_DISABLE_WORKER", "") != "1":
+        worker = job_service.JobWorker(poll_interval=1.0)
+        worker.start()
+        app.state.worker = worker
+
+    logger.info("=" * 68)
+    logger.info(" %s v%s - local prototype", config.APP_NAME, config.APP_VERSION)
+    logger.info(" Data directory : %s", config.DATA_DIR)
+    logger.info(" Open in browser: http://%s:%s", os.getenv("LTS_HOST", "127.0.0.1"), os.getenv("LTS_PORT", "8000"))
+    logger.info(" FFmpeg/FFprobe : %s", "OK" if ffmpeg["available"] else "MISSING")
+    logger.info(" faster-whisper : %s", "installed" if whisper["available"] else "not installed (manual fallback)")
+    logger.info(" Ollama         : %s", ollama["message"])
+    if recovered:
+        logger.warning(" Re-queued %d job(s) interrupted by a previous shutdown.", recovered)
+    if not ffmpeg["available"]:
+        logger.error(" FFmpeg is REQUIRED for upload validation and rendering: %s", ffmpeg["message"])
+    logger.info("=" * 68)
+
+    try:
+        yield
+    finally:
+        if worker is not None:
+            logger.info("Shutting down: stopping the background job worker...")
+            worker.stop()
+            worker.join(timeout=10)
+        logger.info("Shutdown complete. All data is stored in %s", config.DATA_DIR)
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title=config.APP_NAME,
+        version=config.APP_VERSION,
+        docs_url="/api/docs",
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+        lifespan=lifespan,
+    )
+
+    app.mount("/static", StaticFiles(directory=str(config.STATIC_DIR)), name="static")
+
+    app.include_router(dashboard.router)
+    app.include_router(projects.router)
+    app.include_router(uploads.router)
+    app.include_router(processing.router)
+    app.include_router(clips.router)
+    app.include_router(deliveries.router)
+    app.include_router(analytics.router)
+    app.include_router(settings.router)
+
+    # ---------------------------------------------------------- media files --
+    @app.get("/media/{file_path:path}", include_in_schema=False)
+    def media(file_path: str, request: Request):
+        target = (config.DATA_DIR / file_path).resolve()
+        try:
+            target.relative_to(config.DATA_DIR.resolve())
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Not found")
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="File not found")
+        if target.suffix.lower() in BLOCKED_SUFFIXES:
+            raise HTTPException(status_code=403, detail="Not served")
+        if target.suffix.lower() not in MEDIA_EXTENSIONS:
+            raise HTTPException(status_code=403, detail="Unsupported media type")
+
+        headers = {"Cache-Control": "no-store"}
+        range_header = request.headers.get("range")
+        if range_header:
+            headers["Accept-Ranges"] = "bytes"
+        return FileResponse(target, headers=headers)
+
+    @app.get("/api/ping", include_in_schema=False)
+    def ping():
+        return {"ok": True, "app": config.APP_NAME, "version": config.APP_VERSION}
+
+    # ------------------------------------------------------------ 404 / 500 --
+    # Flash messages ride in the query string, so they MUST be URL-encoded:
+    # raw paths/errors contain spaces, '&', '#' or non-ASCII that would
+    # truncate or corrupt the message the next page reads back.
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException):
+        if request.url.path.startswith("/api/") or request.url.path.startswith("/media/"):
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        if exc.status_code == 404:
+            return RedirectResponse(
+                url=f"/?{urlencode({'err': f'Page not found: {request.url.path}'})}",
+                status_code=303,
+            )
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception):
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"detail": str(exc)}, status_code=500)
+        return RedirectResponse(
+            url=f"{request.url.path}?{urlencode({'err': str(exc)[:200]})}",
+            status_code=303,
+        )
+
+    return app
+
+
+app = create_app()
+
+
+def main() -> None:  # pragma: no cover - CLI entry point
+    import uvicorn
+
+    host = os.getenv("LTS_HOST", "127.0.0.1")
+    port = int(os.getenv("LTS_PORT", "8000"))
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        logger.warning("Binding to %s exposes this app beyond your machine.", host)
+    uvicorn.run("app.main:app", host=host, port=port, log_level="warning", reload=False)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

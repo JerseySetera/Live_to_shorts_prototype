@@ -1,0 +1,482 @@
+{% extends "base.html" %}
+{% block content %}
+{% from "_trail.html" import crumbs %}
+{{ crumbs([('Dashboard', '/'), ('Projects', '/projects'), (project.project_name, '/projects/' ~ project.id), ('Clip editor', None)]) }}
+
+<div class="toolbar">
+  <a class="btn btn-ghost" href="/projects/{{ project.id }}">← Project</a>
+  <div class="clip-meta" id="status-pills"
+       hx-get="/partials/status/{{ project.id }}" hx-trigger="every 4s" hx-swap="innerHTML">
+    <span class="pill {{ project.status | status_class }}">{{ project.status.replace('_',' ') }}</span>
+    <span class="pill pill-info">{{ selected|length }}/10 selected</span>
+    <span class="pill pill-ok">{{ selected | selectattr('status','equalto','APPROVED') | list | length }}/10 approved</span>
+  </div>
+  <div class="spacer"></div>
+  {% if candidates %}
+  <form method="post" action="/projects/{{ project.id }}/clips/auto-select">
+    <button class="btn">Auto-select first 10</button>
+  </form>
+  {% endif %}
+  <form method="post" action="/projects/{{ project.id }}/clips/render">
+    <button class="btn btn-primary"
+            {% if selected|length != max_selected or not project.source_video_path %}disabled
+            title="Exactly 10 clips must be selected{% if not project.source_video_path %} and the recording must be uploaded{% endif %}"
+            {% endif %}>
+      ▶ Render {{ 'all' if selected|length == max_selected else '' }} drafts with FFmpeg
+    </button>
+  </form>
+  {% if selected|length == max_selected %}
+  <form method="post" action="/projects/{{ project.id }}/clips/render">
+    <input type="hidden" name="force" value="1">
+    <button class="btn btn-warn" {% if not ffmpeg.available %}disabled{% endif %}>Re-render all</button>
+  </form>
+  {% endif %}
+</div>
+
+{% if not project.source_video_path %}
+<div class="note note-err section">No recording on this project yet — <a href="/projects/{{ project.id }}/upload">upload it first</a>.</div>
+{% elif not transcript %}
+<div class="note note-warn section">No transcript yet — you can still add clips by hand with timestamps,
+  but <a href="/projects/{{ project.id }}">transcribing first</a> makes selection much faster.</div>
+{% endif %}
+
+<div class="grid grid-3">
+  {# ======================================================= player ====== #}
+  <div class="span-2">
+    <div class="card section" id="player-card">
+      <div class="card-head">
+        <h2>Preview &amp; clip editor</h2>
+        <span class="card-sub" id="player-source-label">source recording</span>
+      </div>
+
+      <div class="player-wrap">
+        <video id="clip-player" controls preload="metadata"
+               {% if project.source_video_path %}src="{{ media_url(project.source_video_path) }}"{% endif %}></video>
+      </div>
+      <div class="tiny faint" style="margin-top:6px; display:flex; gap:14px">
+        <span id="player-status">t = 00:00:00.000</span>
+        <span id="range-status"></span>
+      </div>
+
+      <div class="clip-actions" style="margin-top:10px">
+        <button class="btn btn-sm btn-primary" data-clip-action="play-range">▶ Play selected range</button>
+        <button class="btn btn-sm" data-clip-action="pause">⏸ Pause</button>
+        <button class="btn btn-sm" data-clip-action="set-start">⏱ Set start at playhead</button>
+        <button class="btn btn-sm" data-clip-action="set-end">⏱ Set end at playhead</button>
+      </div>
+
+      <form id="clip-editor-form" method="post" action="/clips/0/update" style="margin-top:14px">
+        <div class="time-fields">
+          <div class="field">
+            <label>Start (HH:MM:SS.mmm)</label>
+            <input type="text" id="clip-start" name="start_time" value="00:00:00.000" placeholder="00:00:00.000">
+          </div>
+          <div class="field">
+            <label>End (HH:MM:SS.mmm)</label>
+            <input type="text" id="clip-end" name="end_time" value="00:00:15.000" placeholder="00:00:15.000">
+          </div>
+          <div class="field" style="flex:0 0 auto">
+            <label>&nbsp;</label>
+            <span class="pill" id="editor-clip-id">no clip loaded</span>
+          </div>
+        </div>
+
+        <div class="field" style="margin-top:12px">
+          <label>Title</label>
+          <input type="text" name="title" maxlength="255" id="f-title" placeholder="Short title for the deliverables CSV">
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label>Category</label>
+            <select name="category" id="f-category">
+              {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Crop preset</label>
+            <select name="crop_position" id="f-crop">
+              {% for c in crops %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px">
+            <label style="margin:0">Hook (shown on screen at the start)</label>
+            <div class="tiny faint" style="display:flex; gap:6px">
+              <span class="link-btn" data-template-target="f-hook" data-template-text="Wait until you see this! 👀">👀 Wait...</span>
+              <span class="link-btn" data-template-target="f-hook" data-template-text="Best seller alert! 🚨">🚨 Best Seller</span>
+              <span class="link-btn" data-template-target="f-hook" data-template-text="Look at this quality! ✨">✨ Quality Check</span>
+              <span class="link-btn" data-template-target="f-hook" data-template-text="Limited stock available! 🏃">🏃 Limited Stock</span>
+            </div>
+          </div>
+          <textarea name="hook" id="f-hook" rows="2" placeholder="Opening line that stops the scroll"></textarea>
+        </div>
+        <div class="field">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px">
+            <label style="margin:0">Caption (post caption)</label>
+            <div class="tiny faint" style="display:flex; gap:6px">
+              <span class="link-btn" data-template-target="f-caption" data-template-text="✨ LIVE EXCLUSIVE! Grab yours now before it sells out! 🛍️✨ #LiveSelling #ShopeeLive #TikTokLive">🛍️ Live Exclusive</span>
+              <span class="link-btn" data-template-target="f-caption" data-template-text="🔥 Must-have find from our livestream! Quality guaranteed. 👇 Comment below to order! #MustHaves #LiveSale">🔥 Must-Have</span>
+              <span class="link-btn" data-template-target="f-caption" data-template-text="🚨 LIMITED TIME DEAL! Going fast. Don't miss out! Comment or message us to claim yours! 📦✨ #Promo #Sale">🚨 Flash Deal</span>
+            </div>
+          </div>
+          <textarea name="caption" id="f-caption" rows="2" placeholder="Caption for TikTok / Reels / Shorts"></textarea>
+        </div>
+        <div class="field">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px">
+            <label style="margin:0">CTA (call to action)</label>
+            <div class="tiny faint" style="display:flex; gap:6px">
+              <span class="link-btn" data-template-target="f-cta" data-template-text="Comment your size and we'll check stock!">💬 Size & Stock</span>
+              <span class="link-btn" data-template-target="f-cta" data-template-text="Drop a 'READY' in the comments!">⚡ Drop READY</span>
+              <span class="link-btn" data-template-target="f-cta" data-template-text="Tap link in bio to order now!">🔗 Link in Bio</span>
+              <span class="link-btn" data-template-target="f-cta" data-template-text="Message us directly to claim!">📥 DM to Claim</span>
+            </div>
+          </div>
+          <input type="text" name="cta" id="f-cta" placeholder="e.g. Comment your size and we'll check stock">
+        </div>
+        <div class="field">
+          <label>Editor's note (why this moment works)</label>
+          <textarea name="explanation" id="f-explanation" rows="2"></textarea>
+        </div>
+
+        <label class="check">
+          <input type="checkbox" name="subtitle_enabled" id="f-subs" checked>
+          <span><strong>Burn subtitles</strong> for this clip (generated from the transcript) and overlay the hook text.</span>
+        </label>
+
+        <div class="clip-actions">
+          <button class="btn btn-primary" id="save-clip-btn" type="submit" disabled>Load a clip to edit</button>
+          <a class="btn" href="#add-candidate">+ New candidate</a>
+        </div>
+        <div class="field-hint">Editing start/end or text of a rendered clip returns it to SELECTED so it must be re-rendered and re-approved.</div>
+      </form>
+    </div>
+
+    {# ------------------------------------------------- delivery set ---- #}
+    <div class="card section">
+      <div class="card-head">
+        <h2>Delivery set <span class="faint small">({{ selected|length }}/10)</span></h2>
+        {% if selected|length == max_selected %}
+        <span class="pill pill-info">full</span>
+        {% else %}
+        <span class="pill pill-warn">{{ max_selected - selected|length }} more needed</span>
+        {% endif %}
+      </div>
+
+      {% if selected %}
+      <div class="grid" style="gap:10px">
+        {% for c in selected %}
+        <div class="clip-card {{ 'is-approved' if c.status == 'APPROVED' else 'is-selected' }}" id="clip-{{ c.id }}"
+             data-clip-card
+             data-id="{{ c.id }}" data-start="{{ c.start_time }}" data-end="{{ c.end_time }}"
+             data-title="{{ c.title | e }}" data-hook="{{ c.hook | e }}" data-caption="{{ c.caption | e }}"
+             data-cta="{{ c.cta | e }}" data-category="{{ c.category }}"
+             data-explanation="{{ c.explanation | e }}" data-crop="{{ c.crop_position }}"
+             data-subs="{{ '1' if c.subtitle_enabled else '0' }}"
+             data-rendered="{{ media_url(c.output_path) }}">
+          <div style="display:flex; gap:10px; align-items:flex-start">
+            <div class="mono small faint" style="width:22px">{{ loop.index }}</div>
+            <div style="flex:1">
+              <h4>{{ c.title }}</h4>
+              <div class="clip-meta">
+                <span class="pill {{ c.status | status_class }}">{{ c.status }}</span>
+                <span class="pill">{{ c.category }}</span>
+                <span class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</span>
+                <span class="mono tiny faint">{{ c.duration | fmt_duration }}</span>
+                <span class="pill {{ 'badge-demo' if c.origin == 'demo' else '' }}">{{ c.origin }}</span>
+              </div>
+              {% if c.hook %}<div class="small muted">Hook: “{{ c.hook }}”</div>{% endif %}
+              {% if c.last_error %}<div class="tiny" style="color:#ffb3b6">{{ c.last_error }}</div>{% endif %}
+            </div>
+          </div>
+          <div class="clip-actions">
+            <button class="btn btn-sm" data-load-clip>Edit in player</button>
+            {% if c.output_path %}
+            <button class="btn btn-sm btn-warn" data-load-render>▶ Preview draft</button>
+            {% endif %}
+            {% if c.status == 'RENDERED' %}
+            <form method="post" action="/clips/{{ c.id }}/action">
+              <input type="hidden" name="action" value="approve">
+              <button class="btn btn-sm btn-ok">✓ Approve</button>
+            </form>
+            {% endif %}
+            <form method="post" action="/clips/{{ c.id }}/action"
+                  data-confirm="Reject '{{ c.title }}'? It leaves the delivery set and will not be packaged.">
+              <input type="hidden" name="action" value="reject">
+              <button class="btn btn-sm btn-danger">✕ Reject</button>
+            </form>
+            <form method="post" action="/clips/{{ c.id }}/action">
+              <input type="hidden" name="action" value="deselect">
+              <button class="btn btn-sm">Remove</button>
+            </form>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty"><strong>No clips selected</strong>Pick candidates below (or add your own) and press “Add to delivery set”.</div>
+      {% endif %}
+    </div>
+
+    {# ------------------------------------------------------- candidates #}
+    <div class="card section" id="candidates">
+      <div class="card-head">
+        <h2>Candidates <span class="faint small">({{ candidates|length }})</span></h2>
+        <div class="clip-meta">
+          {% if not ollama.available %}
+          <span class="pill pill-warn">Ollama offline — add manually</span>
+          {% else %}
+          <form method="post" action="/projects/{{ project.id }}/highlights">
+            <button class="btn btn-sm btn-primary">✨ Suggest more</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if candidates %}
+      <div class="grid grid-2" style="gap:10px">
+        {% for c in candidates %}
+        <div class="clip-card" id="clip-{{ c.id }}" data-clip-card
+             data-id="{{ c.id }}" data-start="{{ c.start_time }}" data-end="{{ c.end_time }}"
+             data-title="{{ c.title | e }}" data-hook="{{ c.hook | e }}" data-caption="{{ c.caption | e }}"
+             data-cta="{{ c.cta | e }}" data-category="{{ c.category }}"
+             data-explanation="{{ c.explanation | e }}" data-crop="{{ c.crop_position }}"
+             data-subs="{{ '1' if c.subtitle_enabled else '0' }}"
+             data-rendered="{{ media_url(c.output_path) }}">
+          <h4>{{ c.title }}</h4>
+          <div class="clip-meta">
+            <span class="pill {{ c.status | status_class }}">{{ c.status }}</span>
+            <span class="pill">{{ c.category }}</span>
+            <span class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</span>
+            <span class="mono tiny faint">{{ c.duration | fmt_duration }}</span>
+            <span class="pill {{ 'badge-demo' if c.origin == 'demo' else '' }}">{{ c.origin }}</span>
+          </div>
+          {% if c.hook %}<div class="small muted">“{{ c.hook }}”</div>{% endif %}
+          {% if c.transcript_evidence %}<div class="clip-quote">{{ c.transcript_evidence[:180] }}</div>{% endif %}
+          {% if c.explanation %}<div class="tiny faint">{{ c.explanation[:160] }}</div>{% endif %}
+          <div class="clip-actions">
+            <button class="btn btn-sm" data-load-clip>Edit in player</button>
+            <form method="post" action="/clips/{{ c.id }}/action">
+              <input type="hidden" name="action" value="select">
+              <button class="btn btn-sm btn-primary"
+                      {% if selected|length >= max_selected %}disabled title="All 10 slots are full — remove one first"{% endif %}>
+                + Add to delivery set
+              </button>
+            </form>
+            <form method="post" action="/clips/{{ c.id }}/delete"
+                  data-confirm="Delete candidate '{{ c.title }}'?">
+              <button class="btn btn-sm btn-danger">Delete</button>
+            </form>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty">
+        <strong>No candidates yet</strong>
+        {% if not transcript %}
+          Add a transcript first, or create a clip manually below.
+        {% elif not ollama.available %}
+          Ollama is offline. Add candidate clips manually — the manual workflow is complete.
+        {% else %}
+          Run “Suggest highlights” or add a clip manually below.
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+
+    {# --------------------------------------------------- manual add ---- #}
+    <details class="disclosure section" id="add-candidate">
+      <summary>Add a candidate clip manually</summary>
+      <div class="disclosure-body">
+        <form method="post" action="/projects/{{ project.id }}/clips" style="padding-top:10px">
+          <div class="field-row">
+            <div class="field">
+              <label>Start (HH:MM:SS.mmm or seconds)</label>
+              <input type="text" name="start_time" value="00:00:00.000" required>
+            </div>
+            <div class="field">
+              <label>End</label>
+              <input type="text" name="end_time" value="00:00:20.000" required>
+            </div>
+          </div>
+          <div class="field-hint" style="margin-bottom:10px">
+            Duration must be between 15 and 45 seconds and inside the recording
+            ({{ project.source_duration | fmt_duration }}).
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label>Category</label>
+              <select name="category">{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>
+            </div>
+            <div class="field">
+              <label>Title</label>
+              <input type="text" name="title" placeholder="Clip title" required>
+            </div>
+          </div>
+          <div class="field"><label>Hook</label><input type="text" name="hook" placeholder="Opening line"></div>
+          <div class="field"><label>Caption</label><textarea name="caption" rows="2"></textarea></div>
+          <div class="field"><label>CTA</label><input type="text" name="cta" placeholder="Call to action"></div>
+          <div class="field"><label>Explanation (optional)</label><input type="text" name="explanation"></div>
+          <button class="btn btn-primary" type="submit">Add candidate</button>
+        </form>
+      </div>
+    </details>
+  </div>
+
+  {# ========================================================= right ===== #}
+  <div>
+    <div class="card section">
+      <div class="card-head"><h2>Jobs</h2><span class="card-sub">live</span></div>
+      <div data-jobs-url="/partials/jobs/{{ project.id }}" data-jobs-interval="2500">
+        <div class="note">Loading…</div>
+      </div>
+      <div class="field-hint" style="margin-top:8px">Renders run one at a time. The page stays usable while they run.</div>
+    </div>
+
+    <div class="card section">
+      <div class="card-head"><h2>Progress</h2></div>
+      <div class="grid" style="gap:8px">
+        <div class="stat card-tight"><div class="stat-label">Selected</div><div class="stat-value" style="font-size:1.3rem">{{ selected|length }}/10</div></div>
+        <div class="stat card-tight"><div class="stat-label">Rendered</div><div class="stat-value" style="font-size:1.3rem">{{ selected | selectattr('status','in',['RENDERED','APPROVED']) | list | length }}/10</div></div>
+        <div class="stat card-tight"><div class="stat-label">Approved</div><div class="stat-value" style="font-size:1.3rem">{{ selected | selectattr('status','equalto','APPROVED') | list | length }}/10</div></div>
+      </div>
+      {% if selected|length == max_selected and selected | selectattr('status','equalto','APPROVED') | list | length == max_selected %}
+      <div class="note note-ok" style="margin-top:12px">
+        <strong>All 10 approved.</strong>
+        <div style="margin-top:8px"><a class="btn btn-primary btn-block" href="/deliveries">Go to delivery →</a></div>
+      </div>
+      {% endif %}
+    </div>
+
+    {% if rejected %}
+    <div class="card section" style="opacity:.85">
+      <div class="card-head"><h2>Rejected <span class="faint small">({{ rejected|length }})</span></h2></div>
+      <div class="grid" style="gap:8px">
+        {% for c in rejected %}
+        <div class="clip-card is-rejected">
+          <div class="small strong">{{ c.title }}</div>
+          <div class="clip-meta">
+            <span class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</span>
+            <span class="pill pill-err">not delivered</span>
+          </div>
+          <div class="clip-actions">
+            <button class="btn btn-sm" data-load-clip>Edit</button>
+            <form method="post" action="/clips/{{ c.id }}/action">
+              <input type="hidden" name="action" value="select">
+              <button class="btn btn-sm">Re-add</button>
+            </form>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card section">
+      <div class="card-head"><h2>How approval works</h2></div>
+      <ol class="small muted" style="padding-left:18px; line-height:1.9; margin:0">
+        <li>Every clip must be <strong>rendered</strong> first.</li>
+        <li>Only a rendered draft can be <strong>approved</strong>.</li>
+        <li>Rejected clips are excluded from the ZIP.</li>
+        <li>All 10 must be approved before delivery.</li>
+        <li>Nothing is ever published to social media.</li>
+      </ol>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    var form = document.getElementById("clip-editor-form");
+    var saveBtn = document.getElementById("save-clip-btn");
+    var idPill = document.getElementById("editor-clip-id");
+    var player = document.getElementById("clip-player");
+    var label = document.getElementById("player-source-label");
+    var sourceSrc = player ? player.getAttribute("src") : "";
+
+    function setValue(id, value) {
+      var el = document.getElementById(id);
+      if (el) el.value = value == null ? "" : value;
+    }
+
+    document.addEventListener("click", function (event) {
+      var loadBtn = event.target.closest("[data-load-clip]");
+      var renderBtn = event.target.closest("[data-load-render]");
+      if (!loadBtn && !renderBtn) return;
+
+      var card = event.target.closest("[data-clip-card]");
+      if (!card) return;
+
+      if (renderBtn) {
+        var src = card.getAttribute("data-rendered");
+        if (src && player) {
+          player.src = src;
+          player.load();
+          if (label) label.textContent = "rendered draft (clip #" + card.getAttribute("data-id") + ")";
+          document.getElementById("player-card").scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        return;
+      }
+
+      var id = card.getAttribute("data-id");
+      form.action = "/clips/" + id + "/update";
+      setValue("clip-start", window.clipFmt(parseFloat(card.getAttribute("data-start"))));
+      setValue("clip-end", window.clipFmt(parseFloat(card.getAttribute("data-end"))));
+      setValue("f-title", card.getAttribute("data-title"));
+      setValue("f-category", card.getAttribute("data-category"));
+      setValue("f-crop", card.getAttribute("data-crop"));
+      setValue("f-hook", card.getAttribute("data-hook"));
+      setValue("f-caption", card.getAttribute("data-caption"));
+      setValue("f-cta", card.getAttribute("data-cta"));
+      setValue("f-explanation", card.getAttribute("data-explanation"));
+      var subs = document.getElementById("f-subs");
+      if (subs) subs.checked = card.getAttribute("data-subs") === "1";
+
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save clip #" + id;
+      idPill.textContent = "editing clip #" + id;
+      idPill.className = "pill pill-accent";
+
+      if (player && sourceSrc) { player.src = sourceSrc; player.load(); }
+      if (label) label.textContent = "source recording";
+      if (player) player.currentTime = parseFloat(card.getAttribute("data-start"));
+
+      document.getElementById("player-card").scrollIntoView({ behavior: "smooth", block: "start" });
+      var status = document.getElementById("range-status");
+      if (status) {
+        var d = parseFloat(card.getAttribute("data-end")) - parseFloat(card.getAttribute("data-start"));
+        status.textContent = "Duration " + d.toFixed(1) + "s ✓";
+        status.style.color = "#35d07f";
+      }
+    });
+
+    // Template quick-fill click handler
+    document.addEventListener("click", function (event) {
+      var chip = event.target.closest("[data-template-target]");
+      if (!chip) return;
+      var targetId = chip.getAttribute("data-template-target");
+      var text = chip.getAttribute("data-template-text");
+      var input = document.getElementById(targetId);
+      if (input) {
+        input.value = text;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        input.focus();
+      }
+    });
+    if (player) {
+      player.addEventListener("loadstart", function () {
+        if (player.src && player.src.indexOf("/media/") > -1 && label &&
+            label.textContent.indexOf("rendered") === -1) {
+          sourceSrc = player.src;
+        }
+      });
+    }
+  })();
+</script>
+{% endblock %}

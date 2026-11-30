@@ -1,0 +1,388 @@
+"""Clip editor: candidates, selection, drafts (FFmpeg) and human approval."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.orm import Session
+
+from app import config
+from app.database import get_db
+from app.deps import get_project_or_404, parse_timestamp, redirect_with, render
+from app.models import Clip, ClipStatus, JobStatus, ProcessingJob, Project, ProjectStatus
+from app.services import highlight_service, job_service, status_service, subtitle_service, video_service
+
+router = APIRouter()
+
+MAX_SELECTED = config.MAX_SELECTED_CLIPS
+CROPS = ("left", "center", "right")
+
+
+# ------------------------------------------------------------------ pages ---
+
+
+@router.get("/clips")
+def clip_queue(request: Request, db: Session = Depends(get_db)):
+    """'Clip Editor' navigation: pick the project you want to work on."""
+    rows = (
+        db.query(Project)
+        .filter(
+            Project.status.notin_([ProjectStatus.ARCHIVED]),
+            Project.source_video_path != "",
+        )
+        .order_by(Project.updated_at.desc())
+        .all()
+    )
+    items = []
+    for project in rows:
+        clips = list(project.clips)
+        selected = sum(1 for c in clips if c.status in status_service.SELECTED_STATUSES)
+        approved = sum(1 for c in clips if c.status == ClipStatus.APPROVED)
+        rendered = sum(1 for c in clips if c.status == ClipStatus.RENDERED)
+        items.append(
+            {
+                "project": project,
+                "candidates": sum(1 for c in clips if c.status == ClipStatus.CANDIDATE),
+                "selected": selected,
+                "rendered": rendered,
+                "approved": approved,
+                "has_transcript": bool(project.transcripts),
+            }
+        )
+    return render(
+        request,
+        "clip_queue.html",
+        {"page_title": "Clip Editor", "items": items},
+    )
+
+
+@router.get("/projects/{project_id}/clips")
+def clip_review(request: Request, project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    clips = sorted(project.clips, key=lambda c: (c.sort_order, c.start_time))
+    selected = [c for c in clips if c.status in status_service.SELECTED_STATUSES]
+    candidates = [c for c in clips if c.status == ClipStatus.CANDIDATE]
+    rejected = [c for c in clips if c.status == ClipStatus.REJECTED]
+    failed = [c for c in clips if c.status == ClipStatus.FAILED]
+
+    active_jobs = (
+        db.query(ProcessingJob)
+        .filter(
+            ProcessingJob.project_id == project.id,
+            ProcessingJob.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+        )
+        .all()
+    )
+
+    transcript = project.transcript
+    segments = subtitle_service.load_json_segments(transcript.segments_json) if transcript else []
+
+    return render(
+        request,
+        "clip_review.html",
+        {
+            "page_title": f"Clips - {project.project_name}",
+            "project": project,
+            "clips": clips,
+            "candidates": candidates,
+            "selected": selected,
+            "rejected": rejected,
+            "failed": failed,
+            "active_jobs": active_jobs,
+            "segments": segments,
+            "transcript": transcript,
+            "crops": CROPS,
+            "categories": config.CLIP_CATEGORIES,
+            "max_selected": MAX_SELECTED,
+            "ready_to_render": len(selected) == MAX_SELECTED,
+            "all_approved": len([c for c in selected if c.status == ClipStatus.APPROVED]) == MAX_SELECTED,
+            "whisper": config.whisper_available(),
+            "ollama": config.ollama_check(),
+        },
+    )
+
+
+# --------------------------------------------------------------- candidates -
+
+
+@router.post("/projects/{project_id}/clips")
+async def add_candidate(request: Request, project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    form = await request.form()
+    try:
+        payload = {
+            "start_time": parse_timestamp(form.get("start_time")),
+            "end_time": parse_timestamp(form.get("end_time")),
+            "category": str(form.get("category", "") or "Product benefit"),
+            "title": str(form.get("title", "") or "").strip(),
+            "hook": str(form.get("hook", "") or "").strip(),
+            "caption": str(form.get("caption", "") or "").strip(),
+            "cta": str(form.get("cta", "") or "").strip(),
+            "explanation": str(form.get("explanation", "") or "").strip(),
+            "transcript_evidence": str(form.get("transcript_evidence", "") or "").strip(),
+        }
+        data = highlight_service.manual_suggestion(payload, project.source_duration)
+    except (ValueError, TypeError) as exc:
+        return redirect_with(f"/projects/{project_id}/clips", err=str(exc))
+
+    if not data["transcript_evidence"] and segments_available(project):
+        data["transcript_evidence"] = highlight_service.evidence_for_range(
+            subtitle_service.load_json_segments(project.transcript.segments_json),
+            data["start_time"],
+            data["end_time"],
+        )
+
+    next_order = max([c.sort_order for c in project.clips] or [0]) + 1
+    clip = Clip(
+        project_id=project.id,
+        status=ClipStatus.CANDIDATE,
+        origin="manual",
+        crop_position="center",
+        subtitle_enabled=True,
+        sort_order=next_order,
+        **data,
+    )
+    db.add(clip)
+    db.commit()
+    status_service.sync_status(db, project)
+    return redirect_with(
+        f"/projects/{project_id}/clips",
+        msg=f"Candidate added: {clip.title} ({clip.start_time:.1f}s - {clip.end_time:.1f}s).",
+        anchor=f"clip-{clip.id}",
+    )
+
+
+def segments_available(project: Project) -> bool:
+    return project.transcript is not None
+
+
+@router.post("/projects/{project_id}/clips/auto-select")
+def auto_select(request: Request, project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    already = [c for c in project.clips if c.status in status_service.SELECTED_STATUSES]
+    room = MAX_SELECTED - len(already)
+    if room <= 0:
+        return redirect_with(
+            f"/projects/{project_id}/clips", err=f"All {MAX_SELECTED} clip slots are already filled."
+        )
+    picked = 0
+    for clip in sorted(
+        (c for c in project.clips if c.status == ClipStatus.CANDIDATE),
+        key=lambda c: (c.sort_order, c.start_time),
+    ):
+        if picked >= room:
+            break
+        clip.status = ClipStatus.SELECTED
+        clip.sort_order = picked + len(already)
+        db.add(clip)
+        picked += 1
+    db.commit()
+    status_service.sync_status(db, project)
+    return redirect_with(
+        f"/projects/{project_id}/clips",
+        msg=f"Selected {picked} clip(s). {len(already) + picked}/{MAX_SELECTED} slots filled.",
+    )
+
+
+# ---------------------------------------------------------------- clip CRUD -
+
+
+@router.post("/clips/{clip_id}/update")
+async def update_clip(request: Request, clip_id: int, db: Session = Depends(get_db)):
+    clip = db.get(Clip, clip_id)
+    if clip is None:
+        return redirect_with("/clips", err="Clip not found.")
+    project = get_project_or_404(db, clip.project_id)
+    form = await request.form()
+
+    try:
+        start = parse_timestamp(form.get("start_time"))
+        end = parse_timestamp(form.get("end_time"))
+        video_service.validate_clip_range(start, end, project.source_duration)
+    except ValueError as exc:
+        return redirect_with(
+            f"/projects/{project.id}/clips", err=str(exc), anchor=f"clip-{clip.id}"
+        )
+
+    crop = str(form.get("crop_position", clip.crop_position) or clip.crop_position).lower()
+    if crop not in CROPS:
+        crop = "center"
+    category = str(form.get("category", clip.category) or clip.category)
+    if category not in config.CLIP_CATEGORIES:
+        category = clip.category
+
+    clip.start_time = round(start, 3)
+    clip.end_time = round(end, 3)
+    clip.category = category
+    clip.title = str(form.get("title", clip.title) or clip.title).strip()[:255] or clip.title
+    clip.hook = str(form.get("hook", clip.hook) or "").strip()
+    clip.caption = str(form.get("caption", clip.caption) or "").strip()
+    clip.cta = str(form.get("cta", clip.cta) or "").strip()
+    clip.explanation = str(form.get("explanation", clip.explanation) or "").strip()
+    clip.crop_position = crop
+    clip.subtitle_enabled = form.get("subtitle_enabled") in ("on", "true", "1", "yes")
+    # editing timing/content invalidates the previous draft
+    if clip.status in (ClipStatus.RENDERED, ClipStatus.APPROVED):
+        clip.status = ClipStatus.SELECTED
+        clip.output_path = ""
+        clip.last_error = ""
+    clip.updated_at = datetime.utcnow()
+    db.add(clip)
+    db.commit()
+    status_service.sync_status(db, project)
+    return redirect_with(
+        f"/projects/{project.id}/clips",
+        msg=f"Clip '{clip.title}' updated.",
+        anchor=f"clip-{clip.id}",
+    )
+
+
+@router.post("/clips/{clip_id}/action")
+async def clip_action(request: Request, clip_id: int, db: Session = Depends(get_db)):
+    clip = db.get(Clip, clip_id)
+    if clip is None:
+        return redirect_with("/clips", err="Clip not found.")
+    project = get_project_or_404(db, clip.project_id)
+    form = await request.form()
+    action = str(form.get("action", "") or "")
+    anchor = f"clip-{clip.id}"
+
+    selected_now = [
+        c
+        for c in project.clips
+        if c.id != clip.id and c.status in status_service.SELECTED_STATUSES
+    ]
+
+    if action == "select":
+        if clip.status in (ClipStatus.SELECTED, ClipStatus.RENDERED, ClipStatus.APPROVED):
+            return redirect_with(f"/projects/{project.id}/clips", msg="Clip is already selected.", anchor=anchor)
+        if len(selected_now) >= MAX_SELECTED:
+            return redirect_with(
+                f"/projects/{project.id}/clips",
+                err=f"You can only deliver {MAX_SELECTED} clips. Deselect one first.",
+                anchor=anchor,
+            )
+        try:
+            video_service.validate_clip_range(clip.start_time, clip.end_time, project.source_duration)
+        except ValueError as exc:
+            return redirect_with(f"/projects/{project.id}/clips", err=str(exc), anchor=anchor)
+        clip.status = ClipStatus.SELECTED
+        clip.sort_order = len(selected_now)
+
+    elif action == "deselect":
+        if clip.status == ClipStatus.CANDIDATE:
+            return redirect_with(f"/projects/{project.id}/clips", msg="Clip was not selected.", anchor=anchor)
+        clip.status = ClipStatus.CANDIDATE
+        clip.updated_at = datetime.utcnow()
+
+    elif action == "approve":
+        if clip.status != ClipStatus.RENDERED and clip.status != ClipStatus.APPROVED:
+            return redirect_with(
+                f"/projects/{project.id}/clips",
+                err="Render this clip first - only a rendered draft can be approved.",
+                anchor=anchor,
+            )
+        if not clip.output_path or not Path(clip.output_path).exists():
+            clip.status = ClipStatus.FAILED
+            clip.last_error = "Rendered file is missing - render the draft again."
+            db.add(clip)
+            db.commit()
+            return redirect_with(
+                f"/projects/{project.id}/clips",
+                err="The rendered file is missing. Render the draft again.",
+                anchor=anchor,
+            )
+        clip.status = ClipStatus.APPROVED
+        clip.updated_at = datetime.utcnow()
+
+    elif action == "reject":
+        clip.status = ClipStatus.REJECTED
+        clip.updated_at = datetime.utcnow()
+
+    else:
+        return redirect_with(f"/projects/{project.id}/clips", err="Unknown clip action.", anchor=anchor)
+
+    db.add(clip)
+    db.commit()
+    status_service.sync_status(db, project)
+
+    messages = {
+        "select": "Clip added to the delivery set.",
+        "deselect": "Clip removed from the delivery set.",
+        "approve": f"Clip approved: {clip.title}.",
+        "reject": f"Clip rejected: {clip.title} - it will not be delivered.",
+    }
+    return redirect_with(f"/projects/{project.id}/clips", msg=messages.get(action, "Saved."), anchor=anchor)
+
+
+@router.post("/clips/{clip_id}/delete")
+def delete_clip(request: Request, clip_id: int, db: Session = Depends(get_db)):
+    clip = db.get(Clip, clip_id)
+    if clip is None:
+        return redirect_with("/clips", err="Clip not found.")
+    project = get_project_or_404(db, clip.project_id)
+    from app.services import file_service
+
+    file_service.delete_path(config.CLIPS_DIR / f"clip_{clip.id}")
+    db.delete(clip)
+    db.commit()
+    status_service.sync_status(db, project)
+    return redirect_with(f"/projects/{project.id}/clips", msg="Clip deleted.")
+
+
+# ---------------------------------------------------------------- rendering -
+
+
+@router.post("/projects/{project_id}/clips/render")
+async def render_selected(request: Request, project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    if not config.ffmpeg_info()["available"]:
+        return redirect_with(f"/projects/{project_id}/clips", err="FFmpeg not found - install FFmpeg (see README).")
+    if not project.source_video_path:
+        return redirect_with(f"/projects/{project_id}/upload", err="Upload the recording first.")
+
+    form = await request.form()
+    force = str(form.get("force", "") or "") in ("1", "on", "true")
+    selected = [c for c in project.clips if c.status in status_service.SELECTED_STATUSES]
+    if len(selected) != MAX_SELECTED:
+        return redirect_with(
+            f"/projects/{project_id}/clips",
+            err=f"Select exactly {MAX_SELECTED} clips before rendering (currently {len(selected)}).",
+        )
+
+    to_render: list[int] = []
+    for clip in selected:
+        try:
+            video_service.validate_clip_range(clip.start_time, clip.end_time, project.source_duration)
+        except ValueError as exc:
+            return redirect_with(f"/projects/{project_id}/clips", err=f"'{clip.title}': {exc}", anchor=f"clip-{clip.id}")
+        if force or clip.status in (ClipStatus.SELECTED, ClipStatus.FAILED) or not clip.output_path:
+            to_render.append(clip.id)
+
+    if not to_render:
+        return redirect_with(
+            f"/projects/{project_id}/clips", msg="All selected clips already have a rendered draft."
+        )
+
+    jobs = job_service.enqueue_many(db, project.id, "render_clip", to_render)
+    status_service.sync_status(db, project)
+    return redirect_with(
+        f"/projects/{project_id}/clips",
+        msg=f"Queued {len(jobs)} render job(s) (one at a time). Watch the progress bars below.",
+    )
+
+
+@router.post("/projects/{project_id}/clips/reset-approvals")
+def reset_approvals(request: Request, project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    changed = 0
+    for clip in project.clips:
+        if clip.status == ClipStatus.APPROVED:
+            clip.status = ClipStatus.RENDERED
+            changed += 1
+            db.add(clip)
+    db.commit()
+    status_service.sync_status(db, project)
+    return redirect_with(f"/projects/{project_id}/clips", msg=f"{changed} clip(s) moved back to review.")

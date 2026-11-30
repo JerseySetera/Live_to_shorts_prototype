@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="grid grid-4 section">
+  <div class="stat">
+    <div class="stat-label">Total projects</div>
+    <div class="stat-value">{{ m.total_projects }}</div>
+    <div class="stat-note">{{ m.completed_projects }} completed orders</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Clips generated</div>
+    <div class="stat-value">{{ m.generated_clips }}</div>
+    <div class="stat-note">{{ m.total_clips }} clip records overall</div>
+  </div>
+  <div class="stat ok">
+    <div class="stat-label">Clips approved</div>
+    <div class="stat-value">{{ m.approved_clips }}</div>
+    <div class="stat-note">human-approved only</div>
+  </div>
+  <div class="stat ok">
+    <div class="stat-label">Completed orders</div>
+    <div class="stat-value">{{ m.completed_projects }}</div>
+    <div class="stat-note">delivered projects</div>
+  </div>
+</div>
+
+<div class="grid grid-4 section">
+  <div class="stat accent">
+    <div class="stat-label">Revenue (delivered)</div>
+    <div class="stat-value" style="font-size:1.5rem">{{ m.revenue | fmt_money }}</div>
+    <div class="stat-note">pipeline value {{ m.pipeline_value | fmt_money }}</div>
+  </div>
+  <div class="stat warn">
+    <div class="stat-label">Recorded expenses</div>
+    <div class="stat-value" style="font-size:1.5rem">{{ m.total_expenses | fmt_money }}</div>
+    <div class="stat-note">entered by you — nothing is estimated</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Contribution margin</div>
+    <div class="stat-value" style="font-size:1.5rem">{{ m.margin | fmt_money }}</div>
+    <div class="stat-note">{{ (m.margin_pct | round(1)) if m.revenue else '—' }}% of revenue</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Cost per project</div>
+    <div class="stat-value" style="font-size:1.5rem">{{ m.cost_per_project | fmt_money }}</div>
+    <div class="stat-note">expenses ÷ completed orders</div>
+  </div>
+</div>
+
+<div class="grid grid-3 section">
+  <div class="card span-2">
+    <div class="card-head">
+      <h2>Production time</h2>
+      <span class="card-sub">measured from actual job runs</span>
+    </div>
+    <div class="grid grid-3">
+      <div class="stat card-tight">
+        <div class="stat-label">Processing time</div>
+        <div class="stat-value" style="font-size:1.35rem">{{ (m.processing_seconds / 3600) | round(2) }} h</div>
+        <div class="stat-note">{{ (m.processing_seconds / 60) | round(0) }} minutes total</div>
+      </div>
+      <div class="stat card-tight">
+        <div class="stat-label">Jobs completed</div>
+        <div class="stat-value" style="font-size:1.35rem">{{ m.job_count }}</div>
+        <div class="stat-note">transcribe / render / package</div>
+      </div>
+      <div class="stat card-tight">
+        <div class="stat-label">Avg. lead time</div>
+        <div class="stat-value" style="font-size:1.35rem">{{ (m.lead_days | round(1)) if m.completed_projects else '—' }} d</div>
+        <div class="stat-note">created → delivered</div>
+      </div>
+    </div>
+
+    <h3 style="margin-top:18px">Expenses by category</h3>
+    {% if m.expense_breakdown %}
+      {% set max_amt = m.expense_breakdown | map(attribute='amount') | max %}
+      {% for row in m.expense_breakdown %}
+      <div class="bar-row">
+        <div class="bar-label">{{ row.category }}</div>
+        <div class="bar"><i style="width: {{ (row.amount / max_amt * 100) | round(1) if max_amt else 0 }}%"></i></div>
+        <div class="bar-val">{{ row.amount | fmt_money }}</div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <div class="empty"><strong>No expenses recorded</strong>Add real figures below — this panel never invents numbers.</div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Record an expense</h2></div>
+    <form method="post" action="/analytics/expenses">
+      <div class="field">
+        <label>Category</label>
+        <select name="category">
+          {% for c in expense_categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>Amount (PHP)</label>
+        <input type="number" name="amount" step="0.01" min="0.01" placeholder="0.00" required>
+      </div>
+      <div class="field">
+        <label>Description</label>
+        <input type="text" name="description" placeholder="e.g. 3 hours editing">
+      </div>
+      <div class="field">
+        <label>Link to project (optional)</label>
+        <select name="project_id">
+          <option value="">— none —</option>
+          {% for p in m.projects %}<option value="{{ p.id }}">{{ p.project_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <button class="btn btn-primary btn-block">Add expense</button>
+    </form>
+    <div class="field-hint" style="margin-top:8px">
+      Categories: AI tokens/API costs · Labour · Internet/data · Processing · Other.
+      Use this for real costs you actually incurred.
+    </div>
+  </div>
+</div>
+
+<div class="card section">
+  <div class="card-head"><h2>Recent expenses</h2></div>
+  {% if m.recent_expenses %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Project</th><th class="num">Amount</th><th></th></tr></thead>
+      <tbody>
+        {% for e in m.recent_expenses %}
+        <tr>
+          <td class="tiny faint">{{ e.created_at | fmt_date }}</td>
+          <td><span class="pill">{{ e.category }}</span></td>
+          <td class="muted">{{ e.description or '—' }}</td>
+          <td class="tiny">{% if e.project %}<a href="/projects/{{ e.project.id }}">{{ e.project.project_name }}</a>{% else %}—{% endif %}</td>
+          <td class="num mono">{{ e.amount | fmt_money }}</td>
+          <td class="num">
+            <form method="post" action="/analytics/expenses/{{ e.id }}/delete"
+                  data-confirm="Delete this expense record?">
+              <button class="btn btn-sm btn-danger">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty"><strong>No expenses yet</strong>Record labour, data, compute or AI costs as they happen.</div>
+  {% endif %}
+</div>
+
+<div class="note">
+  <strong>How these numbers are computed:</strong> revenue counts the package price of
+  <em>delivered</em> projects only; expenses are exactly what you entered; production time is the sum of
+  completed job runtimes from <span class="mono">processing_jobs</span>. Nothing is sampled, estimated or generated.
+</div>
+
+{% endblock %}

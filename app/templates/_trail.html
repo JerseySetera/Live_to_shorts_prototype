@@ -1,0 +1,13 @@
+{# Breadcrumb trail: {{ crumbs([('Dashboard','/'), ('Projects','/projects'), ('Name', None)]) }}
+   The last entry is the current page (href = None). #}
+{% macro crumbs(items) %}
+<nav class="crumbs" aria-label="Breadcrumb">
+  {% for label, href in items %}
+    {% if href %}
+      <a href="{{ href }}">{{ label }}</a><span class="crumb-sep">›</span>
+    {% else %}
+      <span class="crumb-current" title="{{ label }}">{{ label }}</span>
+    {% endif %}
+  {% endfor %}
+</nav>
+{% endmacro %}
