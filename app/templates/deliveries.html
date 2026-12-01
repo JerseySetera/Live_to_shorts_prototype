@@ -10,7 +10,7 @@
   <div class="stat accent">
     <div class="stat-label">Ready to deliver</div>
     <div class="stat-value">{{ rows | selectattr('can_deliver') | list | length }}</div>
-    <div class="stat-note">10 approved clips each</div>
+    <div class="stat-note">at least {{ min_delivery }} approved clip each</div>
   </div>
   <div class="stat">
     <div class="stat-label">In production</div>
@@ -43,7 +43,7 @@
             {% if d.notes %}<div class="tiny faint">{{ d.notes }}</div>{% endif %}
           </td>
           <td class="mono tiny">{{ d.zip_path.split('\\')[-1].split('/')[-1] }}</td>
-          <td class="num">{{ d.clip_count }}/10</td>
+          <td class="num">{{ d.clip_count }}</td>
           <td class="num mono">{{ d.zip_size | fmt_bytes }}</td>
           <td class="num tiny faint">{{ d.created_at | fmt_date(true) }}</td>
           <td class="num">
@@ -63,7 +63,8 @@
   {% else %}
   <div class="empty">
     <strong>No deliveries yet</strong>
-    A package is created once 10 clips are approved. It contains the 10 MP4s, a CSV of titles/hooks/captions/CTAs and an SRT per clip.
+    A package is created once at least {{ min_delivery }} clip is approved. It contains every approved clip,
+    a CSV of titles/hooks/captions/CTAs/hashtags, a posting plan and captions (ASS + SRT) per clip.
   </div>
   {% endif %}
 </div>
@@ -77,7 +78,7 @@
       <div class="clip-card" style="margin-bottom:10px">
         <h4>{{ row.project.project_name }}</h4>
         <div class="clip-meta">
-          <span class="pill pill-ok">{{ row.approved }}/10 approved</span>
+          <span class="pill pill-ok">{{ row.approved }} approved</span>
           <span class="pill">{{ row.project.language }}</span>
           <span class="mono tiny">{{ row.project.package_price | fmt_money }}</span>
         </div>
@@ -91,7 +92,7 @@
       </div>
       {% endfor %}
     {% else %}
-      <div class="empty"><strong>Nothing ready yet</strong>Approve all 10 rendered clips first.</div>
+      <div class="empty"><strong>Nothing ready yet</strong>Render a clip and approve at least {{ min_delivery }} first.</div>
     {% endif %}
   </div>
 
@@ -107,8 +108,8 @@
             <td><a href="/projects/{{ row.project.id }}">{{ row.project.project_name }}</a>
               {% if row.project.is_demo %}<span class="pill badge-demo">demo</span>{% endif %}</td>
             <td><span class="pill {{ row.project.status | status_class }}">{{ row.project.status.replace('_',' ') }}</span></td>
-            <td class="num">{{ row.selected }}/10</td>
-            <td class="num">{{ row.approved }}/10</td>
+            <td class="num">{{ row.selected }}</td>
+            <td class="num">{{ row.approved }}</td>
             <td class="num"><a class="btn btn-sm" href="/projects/{{ row.project.id }}/clips">Open</a></td>
           </tr>
           {% endfor %}
@@ -122,9 +123,10 @@
 </div>
 
 <div class="note">
-  <strong>Delivery contents:</strong> <span class="mono">videos/</span> (10 vertical MP4, H.264 + AAC, 9:16),
-  <span class="mono">captions/</span> (SRT per clip when subtitles were enabled),
-  <span class="mono">clip_titles.csv</span> (title, hook, caption, CTA, timing) and <span class="mono">README.txt</span>.
+  <strong>Delivery contents:</strong> <span class="mono">videos/</span> (every approved vertical MP4, H.264 + AAC, 9:16),
+  <span class="mono">captions/</span> (ASS + SRT per clip), <span class="mono">clip_titles.csv</span>
+  (title, hook, caption, CTA, category, product, price, offer, hashtags, score, timing),
+  <span class="mono">posting_plan.csv</span> (suggested posting order) and <span class="mono">README.txt</span>.
   Packaging happens locally in <span class="mono">data/exports/</span>. No automatic publishing.
 </div>
 

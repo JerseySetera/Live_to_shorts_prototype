@@ -130,11 +130,20 @@ def test_compute_needs_review_and_ready():
     assert compute_status(p, mixed) == ProjectStatus.NEEDS_REVIEW
 
 
-def test_compute_needs_selection_when_a_clip_is_rejected():
+def test_compute_ready_when_remaining_clips_are_approved():
+    """Only approved clips count, and one is enough: a rejected clip does not
+    hold back the delivery set."""
     p = _project()
     p.transcripts = [Transcript(project_id=1, transcript_text="hello there")]
     clips = [_clip(i * 20, i * 20 + 18, ClipStatus.APPROVED) for i in range(9)]
     clips.append(_clip(180, 198, ClipStatus.REJECTED))
+    assert compute_status(p, clips) == ProjectStatus.READY_TO_DELIVER
+
+
+def test_compute_needs_selection_when_nothing_is_selected():
+    p = _project()
+    p.transcripts = [Transcript(project_id=1, transcript_text="hello there")]
+    clips = [_clip(0, 18, ClipStatus.CANDIDATE), _clip(20, 38, ClipStatus.REJECTED)]
     assert compute_status(p, clips) == ProjectStatus.NEEDS_CLIP_SELECTION
 
 

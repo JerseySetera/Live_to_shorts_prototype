@@ -109,6 +109,23 @@ def media_url(path: str) -> str:
     return "/media/" + quote(rel.as_posix())
 
 
+def review_video_url(project) -> str:
+    """Best URL for watching the recording in the browser.
+
+    Prefers the small H.264 review proxy written during analysis (a 4K/HEVC
+    original is heavy for a laptop browser and Firefox cannot play HEVC at
+    all), then the original through /projects/{id}/source-video, which also
+    works for recordings linked from outside the data folder.
+    """
+    if project is None or not getattr(project, "source_video_path", ""):
+        return ""
+    from app.services import file_service
+
+    if file_service.proxy_is_current(project.id, project.source_video_path):
+        return media_url(str(file_service.proxy_path(project.id)))
+    return f"/projects/{project.id}/source-video"
+
+
 templates.env.filters.update(
     {
         "fmt_duration": fmt_duration,
@@ -122,7 +139,26 @@ templates.env.filters.update(
     }
 )
 # usable both as {{ media_url(path) }} and {{ path | media_url }}
-templates.env.globals.update({"media_url": media_url, "fmt_duration": fmt_duration})
+def _static_version() -> str:
+    """Cache-buster for /static links: changes whenever CSS/JS is edited, so
+    a tester who updates the app never runs yesterday's cached script."""
+    newest = 0.0
+    for name in ("css/styles.css", "js/app.js", "js/htmx.min.js"):
+        try:
+            newest = max(newest, (config.STATIC_DIR / name).stat().st_mtime)
+        except OSError:
+            continue
+    return f"{config.APP_VERSION}-{int(newest)}"
+
+
+templates.env.globals.update(
+    {
+        "media_url": media_url,
+        "fmt_duration": fmt_duration,
+        "review_video_url": review_video_url,
+        "static_version": _static_version(),
+    }
+)
 
 
 # ------------------------------------------------------------ redirects ------

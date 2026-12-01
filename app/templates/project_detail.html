@@ -12,6 +12,8 @@
         {% if project.is_demo %}<span class="pill badge-demo">demo data</span>{% endif %}
         <span class="pill pill-info">{{ project.language }}</span>
         <span class="pill">{{ project.product_category }}</span>
+        <span class="pill">{{ project.platform }}</span>
+        <span class="pill pill-info">{{ project.layout_default }}</span>
       </div>
       <h2 style="font-size:1.35rem">{{ project.project_name }}</h2>
       <div class="muted small">
@@ -21,6 +23,7 @@
       <div class="tiny faint" style="margin-top:4px">
         Created {{ project.created_at | fmt_date(true) }} · Updated {{ project.updated_at | fmt_date(true) }}
         {% if project.delivered_at %} · Delivered {{ project.delivered_at | fmt_date(true) }}{% endif %}
+        {% if project.chat_count %} · {{ project.chat_count }} chat messages{% endif %}
       </div>
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap">
@@ -33,16 +36,16 @@
   <div class="steps" style="margin-top:16px; margin-bottom:0">
     {% set has_video = project.source_video_path %}
     {% set has_trans = transcript is not none %}
-    {% set has_cands = stats.candidates > 0 %}
-    {% set has_10 = stats.selected >= 10 %}
-    {% set has_render = stats.rendered + stats.approved >= 10 %}
-    {% set has_approved = stats.approved >= 10 %}
+    {% set has_cands = stats.candidates > 0 or stats.selected > 0 %}
+    {% set has_selected = stats.selected >= min_delivery %}
+    {% set has_render = stats.rendered + stats.approved >= min_delivery %}
+    {% set has_approved = stats.approved >= min_delivery %}
     <span class="step {{ 'done' if has_video else 'current' }}"><b>1</b> Upload</span>
     <span class="step {{ 'done' if has_trans else ('current' if has_video else '') }}"><b>2</b> Transcribe</span>
-    <span class="step {{ 'done' if has_cands else ('current' if has_trans else '') }}"><b>3</b> Highlights</span>
-    <span class="step {{ 'done' if has_10 else ('current' if has_cands else '') }}"><b>4</b> Select 10</span>
-    <span class="step {{ 'done' if has_render else ('current' if has_10 else '') }}"><b>5</b> Render</span>
-    <span class="step {{ 'done' if has_approved else ('current' if has_render else '') }}"><b>6</b> Approve 10</span>
+    <span class="step {{ 'done' if has_cands else ('current' if has_trans else '') }}"><b>3</b> Analyse</span>
+    <span class="step {{ 'done' if has_selected else ('current' if has_cands else '') }}"><b>4</b> Select</span>
+    <span class="step {{ 'done' if has_render else ('current' if has_selected else '') }}"><b>5</b> Render</span>
+    <span class="step {{ 'done' if has_approved else ('current' if has_render else '') }}"><b>6</b> Approve</span>
     <span class="step {{ 'done' if project.status == 'DELIVERED' else ('current' if has_approved else '') }}"><b>7</b> Deliver ZIP</span>
   </div>
 </div>
@@ -71,7 +74,7 @@
           <dl class="kv">
             <dt>File</dt><dd class="mono tiny">{{ project.source_video_path.split('\\')[-1].split('/')[-1] }}</dd>
             <dt>Duration</dt><dd>{{ project.source_duration | fmt_duration }}
-              <span class="tiny faint">(limit 60:00)</span></dd>
+              <span class="tiny faint">(limit 4:00:00)</span></dd>
             <dt>Path</dt><dd class="mono tiny faint">{{ project.source_video_path }}</dd>
             <dt>Permission</dt>
             <dd>{% if project.source_permission %}<span class="pill pill-ok">confirmed</span>{% else %}<span class="pill pill-err">not confirmed</span>{% endif %}</dd>
@@ -83,7 +86,7 @@
       {% else %}
       <div class="empty">
         <strong>No recording uploaded yet</strong>
-        MP4 / MOV / WebM up to 60 minutes. The original file is stored in <span class="mono">data/uploads/</span> and never overwritten.
+        MP4 / MOV / WebM up to 4 hours. The original file is stored in <span class="mono">data/uploads/</span> and never overwritten.
         <div style="margin-top:12px"><a class="btn btn-primary" href="/projects/{{ project.id }}/upload">Upload recording</a></div>
       </div>
       {% endif %}
@@ -116,13 +119,11 @@
           <p class="small muted" style="margin:0">{{ transcript_preview }}</p>
         </div>
         <div class="clip-actions" style="margin-top:10px">
-          {% if not has_cands %}
-          <form method="post" action="/projects/{{ project.id }}/highlights">
-            <button class="btn btn-primary" {% if not ollama.available %}disabled{% endif %}>
-              ✨ Suggest highlights (local Ollama)
+          <form method="post" action="/projects/{{ project.id }}/analyze">
+            <button class="btn btn-primary">
+              ✨ Analyse live-selling moments
             </button>
           </form>
-          {% endif %}
           <details class="disclosure" style="flex:1">
             <summary>Paste transcript / import SRT</summary>
             <div class="disclosure-body">
@@ -170,7 +171,7 @@
               </button>
             </form>
             <div class="field-hint" style="margin-top:8px">
-              Runs as background job #transcribe — progress appears in the Jobs panel.
+              Runs as a background job — progress appears in the Jobs panel.
             </div>
           </div>
           <div>
@@ -193,7 +194,173 @@
       {% endif %}
     </div>
 
-    {# ------------------------------------------------------ highlights ---- #}
+    {# ------------------------------------------------------ analysis ----- #}
+    <div class="card section" id="analysis">
+      <div class="card-head">
+        <h2>Live-selling analysis</h2>
+        {% if analysis.generated_at %}<span class="card-sub">{{ analysis.generated_at }}</span>{% endif %}
+      </div>
+
+      {% if analysis and analysis.candidate_count is defined %}
+        <div class="grid grid-4">
+          <div class="stat card-tight"><div class="stat-label">Candidates</div><div class="stat-value" style="font-size:1.4rem">{{ analysis.candidate_count }}</div></div>
+          <div class="stat card-tight"><div class="stat-label">Layout</div><div class="stat-value" style="font-size:1.1rem">{{ analysis.layout }}</div></div>
+          <div class="stat card-tight"><div class="stat-label">Avg score</div><div class="stat-value" style="font-size:1.4rem">{{ avg_score }}</div></div>
+          <div class="stat card-tight"><div class="stat-label">Chat cues</div><div class="stat-value" style="font-size:1.4rem">{{ analysis.chat.message_count if analysis.chat else 0 }}</div></div>
+        </div>
+        <div class="clip-meta" style="margin-top:10px">
+          <span class="pill {{ 'pill-ok' if analysis.signals and analysis.signals.audio else '' }}">audio {{ 'on' if analysis.signals and analysis.signals.audio else 'off' }}</span>
+          <span class="pill {{ 'pill-ok' if analysis.signals and analysis.signals.visual else '' }}">visual {{ 'on' if analysis.signals and analysis.signals.visual else 'off' }}</span>
+          {% if analysis.signals %}<span class="pill">{{ analysis.signals.scene_cuts }} scene cuts</span>{% endif %}
+        </div>
+        {% if analysis.warnings %}
+        <div class="note note-warn" style="margin-top:10px">
+          {% for w in analysis.warnings %}<div>{{ w }}</div>{% endfor %}
+        </div>
+        {% endif %}
+      {% else %}
+        <div class="note">
+          No analysis yet. The analyser reads the transcript, room audio/visual energy, the chat replay
+          and the product catalog, then keeps every moment above the quality bar.
+          Ollama is optional copy polish — detection is fully local and deterministic.
+        </div>
+      {% endif %}
+
+      <form method="post" action="/projects/{{ project.id }}/analyze" style="margin-top:12px">
+        <div class="field-row">
+          <div class="field">
+            <label>Quality bar (0–100)</label>
+            <input type="number" name="quality_bar" min="0" max="100" value="{{ settings.quality_bar }}">
+            <div class="field-hint">Only moments at or above this score become candidates.</div>
+          </div>
+          <div class="field">
+            <label>Max candidates</label>
+            <input type="number" name="max_candidates" min="1" max="200" value="{{ settings.max_candidates }}">
+          </div>
+        </div>
+        <label class="check">
+          <input type="checkbox" name="use_llm" value="1" {% if settings.llm_copy_enabled %}checked{% endif %}>
+          <span>Polish titles/captions with local Ollama when available (timestamps never change)</span>
+        </label>
+        <button class="btn btn-primary btn-block" {% if not transcript %}disabled{% endif %}>
+          ✨ Run analysis{% if stats.candidates %} (replaces unselected candidates){% endif %}
+        </button>
+        {% if not transcript %}<div class="field-hint">Add a transcript first.</div>{% endif %}
+      </form>
+    </div>
+
+    {# ------------------------------------------------------ products ----- #}
+    <div class="card section" id="products">
+      <div class="card-head">
+        <h2>Product catalog <span class="faint small">({{ products | length }})</span></h2>
+      </div>
+      <p class="tiny faint" style="margin-top:0">
+        The catalog gives the clipper the real product name, price and offer, and an optional photo for the split layout.
+      </p>
+
+      {% if products %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Product</th><th>Price</th><th>Appears</th><th></th></tr></thead>
+          <tbody>
+            {% for p in products %}
+            <tr>
+              <td>
+                <div style="display:flex; gap:10px; align-items:center">
+                  {% if p.image_url %}<img src="{{ p.image_url }}" alt="" style="width:38px; height:38px; object-fit:cover; border-radius:8px">{% endif %}
+                  <div>
+                    <strong>{{ p.name }}</strong>
+                    {% if p.aliases %}<div class="tiny faint">aka {{ p.aliases }}</div>{% endif %}
+                    {% if p.notes %}<div class="tiny faint">{{ p.notes }}</div>{% endif %}
+                  </div>
+                </div>
+              </td>
+              <td class="mono tiny">{{ p.price_text or '—' }}</td>
+              <td class="mono tiny">
+                {% if p.start_time is not none %}{{ p.start_time | fmt_duration }} → {{ p.end_time | fmt_duration if p.end_time is not none else '?' }}{% else %}whole stream{% endif %}
+              </td>
+              <td>
+                <div class="clip-meta">
+                  <details class="disclosure">
+                    <summary class="btn btn-sm">Edit</summary>
+                    <div class="disclosure-body">
+                      <form method="post" action="/projects/{{ project.id }}/products/{{ p.id }}/update" enctype="multipart/form-data">
+                        <div class="field"><label>Name</label><input type="text" name="name" value="{{ p.name }}" required></div>
+                        <div class="field"><label>Aliases (comma separated)</label><input type="text" name="aliases" value="{{ p.aliases }}"></div>
+                        <div class="field-row">
+                          <div class="field"><label>Price text</label><input type="text" name="price_text" value="{{ p.price_text }}" placeholder="₱499"></div>
+                          <div class="field"><label>Photo</label><input type="file" name="image_file" accept="image/*"></div>
+                        </div>
+                        <div class="field-row">
+                          <div class="field"><label>Appears from (s)</label><input type="number" step="0.1" name="start_time" value="{{ p.start_time if p.start_time is not none else '' }}"></div>
+                          <div class="field"><label>Appears to (s)</label><input type="number" step="0.1" name="end_time" value="{{ p.end_time if p.end_time is not none else '' }}"></div>
+                        </div>
+                        <div class="field"><label>Notes</label><textarea name="notes" rows="2">{{ p.notes }}</textarea></div>
+                        <button class="btn btn-sm btn-primary">Save product</button>
+                      </form>
+                    </div>
+                  </details>
+                  <form method="post" action="/projects/{{ project.id }}/products/{{ p.id }}/delete"
+                        data-confirm="Remove this product from the catalog?">
+                    <button class="btn btn-sm btn-danger">Delete</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+
+      <details class="disclosure" style="margin-top:12px">
+        <summary>Add a product</summary>
+        <div class="disclosure-body">
+          <form method="post" action="/projects/{{ project.id }}/products" enctype="multipart/form-data">
+            <div class="field-row">
+              <div class="field"><label>Product name <span class="req">*</span></label><input type="text" name="name" required placeholder="e.g. Glow Serum 30ml"></div>
+              <div class="field"><label>Price text</label><input type="text" name="price_text" placeholder="₱499"></div>
+            </div>
+            <div class="field"><label>Aliases (comma separated)</label><input type="text" name="aliases" placeholder="serum, glow oil"></div>
+            <div class="field-row">
+              <div class="field"><label>Appears from (s)</label><input type="number" step="0.1" name="start_time" placeholder="optional"></div>
+              <div class="field"><label>Appears to (s)</label><input type="number" step="0.1" name="end_time" placeholder="optional"></div>
+            </div>
+            <div class="field"><label>Photo (for split layout)</label><input type="file" name="image_file" accept="image/*"></div>
+            <div class="field"><label>Notes</label><textarea name="notes" rows="2" placeholder="Bundle contents, shade, size…"></textarea></div>
+            <button class="btn btn-primary" type="submit">Add product</button>
+          </form>
+        </div>
+      </details>
+    </div>
+
+    {# ------------------------------------------------------ chat replay --- #}
+    <div class="card section" id="chat">
+      <div class="card-head">
+        <h2>Chat replay</h2>
+        {% if project.chat_count %}<span class="pill pill-ok">{{ project.chat_count }} messages</span>{% endif %}
+      </div>
+      <p class="tiny faint" style="margin-top:0">
+        Optional. A chat export (CSV, TXT, JSON or JSONL) adds "how do I order", "size?", "sold out?" and
+        emoji bursts as extra signals for the moments that drove the room.
+      </p>
+      <div class="clip-actions">
+        <form method="post" action="/projects/{{ project.id }}/chat" enctype="multipart/form-data" style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap">
+          <div class="field" style="margin:0">
+            <label>Chat export</label>
+            <input type="file" name="chat_file" accept=".csv,.txt,.json,.jsonl" required>
+          </div>
+          <button class="btn" type="submit">Import chat</button>
+        </form>
+        {% if project.chat_path %}
+        <form method="post" action="/projects/{{ project.id }}/chat/delete" data-confirm="Remove the imported chat replay?">
+          <button class="btn btn-sm btn-danger">Remove chat</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+
+    {# ------------------------------------------------------ candidates --- #}
     <div class="card section">
       <div class="card-head">
         <h2>Highlight candidates <span class="faint small">({{ stats.candidates }} candidates · {{ stats.selected }} selected)</span></h2>
@@ -208,35 +375,30 @@
         </div>
       </div>
 
-      {% if not transcript %}
-        <div class="empty"><strong>Transcript required</strong>Add a transcript first — highlight detection works from the transcript text and timestamps.</div>
+      {% if stats.candidates %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Score</th><th>Clip</th><th>Range</th><th class="num">Duration</th><th></th></tr></thead>
+          <tbody>
+            {% for c in clips if c.status == 'CANDIDATE' %}
+            <tr>
+              <td><span class="pill {{ 'pill-ok' if c.score >= 75 else ('pill-info' if c.score >= 60 else '') }}">{{ '%.0f' | format(c.score) }}</span></td>
+              <td><a href="/projects/{{ project.id }}/clips#clip-{{ c.id }}">{{ c.title or 'Untitled moment' }}</a>
+                <div class="tiny faint">{{ c.category }}{% if c.product_name %} · {{ c.product_name }}{% endif %}</div></td>
+              <td class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</td>
+              <td class="num mono">{{ c.duration | fmt_duration }}</td>
+              <td><form method="post" action="/clips/{{ c.id }}/action">
+                <input type="hidden" name="action" value="select">
+                <button class="btn btn-sm">Select</button>
+              </form></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       {% else %}
-        {% if not ollama.available %}
-        <div class="note note-warn" style="margin-bottom:12px">
-          <strong>Ollama is offline</strong> ({{ ollama.message }})<br>
-          You can still add candidate clips manually in the clip editor — the manual workflow is fully supported.
-        </div>
-        {% endif %}
-
-        <div class="grid grid-2">
-          <div>
-            <form method="post" action="/projects/{{ project.id }}/highlights">
-              <button class="btn btn-primary btn-block" {% if not ollama.available %}disabled{% endif %}>
-                ✨ Suggest 15–20 candidates (local LLM)
-              </button>
-            </form>
-            <div class="field-hint" style="margin-top:8px">
-              Sends transcript segments to <span class="mono">{{ settings.ollama_model }}</span> on
-              <span class="mono">{{ settings.ollama_url }}</span> only. Suggestions are validated against the
-              transcript: invented quotes are dropped, timestamps are clamped to 15–45 s.
-            </div>
-          </div>
-          <div class="note">
-            <strong>Manual alternative</strong><br>
-            In the clip editor, set start/end timestamps and add a candidate yourself.
-            Works with zero AI dependencies.
-            {% if stats.candidates == 0 %}<div style="margin-top:8px"><a class="btn btn-sm" href="/projects/{{ project.id }}/clips">Add a clip manually</a></div>{% endif %}
-          </div>
+        <div class="empty"><strong>No candidates yet</strong>
+          {% if transcript %}Run the analysis above, or add clips manually in the clip editor.{% else %}Add a transcript first — analysis works from the transcript text and timestamps.{% endif %}
         </div>
       {% endif %}
     </div>
@@ -248,23 +410,24 @@
         <a class="btn btn-sm btn-primary" href="/projects/{{ project.id }}/clips">Open clip editor →</a>
       </div>
       <div class="grid grid-4">
-        <div class="stat card-tight"><div class="stat-label">Selected</div><div class="stat-value" style="font-size:1.4rem">{{ stats.selected }}/10</div></div>
+        <div class="stat card-tight"><div class="stat-label">Selected</div><div class="stat-value" style="font-size:1.4rem">{{ stats.selected }}</div></div>
+        <div class="stat card-tight"><div class="stat-label">Target</div><div class="stat-value" style="font-size:1.4rem">{{ target_count }}</div></div>
         <div class="stat card-tight"><div class="stat-label">Rendered</div><div class="stat-value" style="font-size:1.4rem">{{ stats.rendered }}</div></div>
-        <div class="stat card-tight"><div class="stat-label">Approved</div><div class="stat-value" style="font-size:1.4rem">{{ stats.approved }}/10</div></div>
-        <div class="stat card-tight"><div class="stat-label">Rejected</div><div class="stat-value" style="font-size:1.4rem">{{ stats.rejected }}</div></div>
+        <div class="stat card-tight"><div class="stat-label">Approved</div><div class="stat-value" style="font-size:1.4rem">{{ stats.approved }}</div></div>
       </div>
       {% if stats.selected > 0 %}
       <div class="table-wrap" style="margin-top:12px">
         <table>
-          <thead><tr><th>#</th><th>Clip</th><th>Range</th><th class="num">Duration</th><th>Status</th></tr></thead>
+          <thead><tr><th>#</th><th>Clip</th><th>Range</th><th class="num">Duration</th><th class="num">Score</th><th>Status</th></tr></thead>
           <tbody>
             {% for c in clips if c.status in ['SELECTED','RENDERED','APPROVED'] %}
             <tr>
               <td class="mono">{{ loop.index }}</td>
               <td><a href="/projects/{{ project.id }}/clips#clip-{{ c.id }}">{{ c.title }}</a>
-                <div class="tiny faint">{{ c.category }}</div></td>
+                <div class="tiny faint">{{ c.category }}{% if c.product_name %} · {{ c.product_name }}{% endif %}</div></td>
               <td class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</td>
               <td class="num mono">{{ c.duration | fmt_duration }}</td>
+              <td class="num mono">{{ '%.0f' | format(c.score) }}</td>
               <td><span class="pill {{ c.status | status_class }}">{{ c.status }}</span></td>
             </tr>
             {% endfor %}
@@ -311,8 +474,11 @@
 
     <div class="card section">
       <div class="card-head"><h2>Delivery</h2></div>
-      {% if stats.approved >= 10 %}
-        <div class="note note-ok" style="margin-bottom:10px"><strong>10 clips approved</strong> — ready to package.</div>
+      {% if stats.approved >= min_delivery %}
+        <div class="note note-ok" style="margin-bottom:10px">
+          <strong>{{ stats.approved }} clip{{ '' if stats.approved == 1 else 's' }} approved</strong> — ready to package.
+          {% if stats.approved < target_count %}<div class="tiny" style="margin-top:4px">Below the target of {{ target_count }}, but every approved clip above the bar is shipped.</div>{% endif %}
+        </div>
         <form method="post" action="/projects/{{ project.id }}/deliver">
           <div class="field">
             <label>Delivery note (optional)</label>
@@ -322,9 +488,9 @@
         </form>
       {% else %}
         <div class="note">
-          <strong>{{ stats.approved }}/10 approved</strong><br>
+          <strong>{{ stats.approved }} approved</strong> · at least {{ min_delivery }} required.<br>
           Every clip needs human approval before delivery. Rejected clips never enter the package.
-          <div style="margin-top:8px"><a class="btn btn-sm" href="/deliveries">Go to deliveries</a></div>
+          <div style="margin-top:8px"><a class="btn btn-sm" href="/projects/{{ project.id }}/clips">Review clips</a></div>
         </div>
       {% endif %}
     </div>
@@ -351,6 +517,20 @@
               <input type="text" name="new_client_contact" placeholder="Contact">
             </div>
           </div>
+          <div class="field-row">
+            <div class="field">
+              <label>Platform</label>
+              <select name="platform">
+                {% for p in platforms %}<option value="{{ p }}" {% if project.platform == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label>Default layout</label>
+              <select name="layout_default">
+                {% for l in layouts %}<option value="{{ l }}" {% if project.layout_default == l %}selected{% endif %}>{{ l }}</option>{% endfor %}
+              </select>
+            </div>
+          </div>
           <div class="field">
             <label>Product category</label>
             <select name="product_category">
@@ -371,13 +551,19 @@
               </select>
             </div>
             <div class="field">
+              <label>Target clip count</label>
+              <input type="number" name="target_clip_count" min="1" max="50" value="{{ target_count }}">
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
               <label>Package price</label>
               <input type="number" name="package_price" step="0.01" min="0" value="{{ project.package_price }}">
             </div>
-          </div>
-          <div class="field">
-            <label>Deadline</label>
-            <input type="date" name="deadline" value="{{ project.deadline.strftime('%Y-%m-%d') if project.deadline else '' }}">
+            <div class="field">
+              <label>Deadline</label>
+              <input type="date" name="deadline" value="{{ project.deadline.strftime('%Y-%m-%d') if project.deadline else '' }}">
+            </div>
           </div>
           <label class="check">
             <input type="checkbox" name="source_permission" {% if project.source_permission %}checked{% endif %}>
@@ -394,7 +580,7 @@
 
     <div class="card" style="border-color:rgba(244,105,111,.3)">
       <div class="card-head"><h2 style="color:#ffb3b6">Danger zone</h2></div>
-      <p class="tiny faint">Deleting removes the project, its clips, jobs, transcript and local media files.</p>
+      <p class="tiny faint">Deleting removes the project, its clips, jobs, transcript, product catalog, chat replay and local media files.</p>
       <button class="btn btn-danger btn-block" onclick="document.getElementById('del-dialog').showModal()">Delete project</button>
     </div>
   </div>
@@ -404,8 +590,8 @@
   <div class="dlg-head"><h3>Delete "{{ project.project_name }}"?</h3></div>
   <div class="dlg-body">
     This permanently deletes the project record and every local file it owns
-    (source video, thumbnail, transcripts, rendered clips and delivery ZIPs).
-    This cannot be undone.
+    (source video, thumbnail, transcripts, product photos, chat replay, analysis JSON,
+    rendered clips and delivery ZIPs). This cannot be undone.
   </div>
   <div class="dlg-foot">
     <form method="dialog"><button class="btn">Cancel</button></form>

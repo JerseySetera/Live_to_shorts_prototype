@@ -45,10 +45,19 @@ def _make_clips(fresh_db, project, count, status=ClipStatus.APPROVED, tmp=None, 
     return clips
 
 
-def test_delivery_requires_ten_approved(fresh_db, project):
-    _make_clips(fresh_db, project, 9)
-    with pytest.raises(packaging_service.DeliveryError, match="10 approved clips"):
+def test_delivery_requires_at_least_one_approved(fresh_db, project):
+    _make_clips(fresh_db, project, 0, rejected=3)
+    fresh_db.refresh(project)
+    with pytest.raises(packaging_service.DeliveryError, match="1 approved clip"):
         packaging_service.build_package(project)
+
+
+def test_delivery_accepts_a_single_approved_clip(fresh_db, project):
+    _make_clips(fresh_db, project, 1)
+    fresh_db.refresh(project)
+    delivery = packaging_service.build_package(project)
+    assert delivery.clip_count == 1
+    Path(delivery.zip_path).unlink()
 
 
 def test_delivery_excludes_rejected_clips(fresh_db, project):
@@ -68,7 +77,11 @@ def test_delivery_requires_rendered_files(fresh_db, project):
 
 
 def test_build_zip_contents(fresh_db, project):
-    _make_clips(fresh_db, project, 10)
+    clips = _make_clips(fresh_db, project, 10)
+    ass_path = Path(clips[0].output_path).with_suffix(".ass")
+    ass_path.write_text("[Script Info]\n", encoding="utf-8")
+    srt_path = Path(clips[1].output_path).with_suffix(".srt")
+    srt_path.write_text("1\n00:00:00,000 --> 00:00:02,000\nhello\n", encoding="utf-8")
     fresh_db.refresh(project)
 
     delivery = packaging_service.build_package(project, note="test note")
@@ -82,8 +95,12 @@ def test_build_zip_contents(fresh_db, project):
         names = zf.namelist()
         videos = [n for n in names if n.startswith("videos/") and n.endswith(".mp4")]
         srts = [n for n in names if n.startswith("captions/") and n.endswith(".srt")]
+        asss = [n for n in names if n.startswith("captions/") and n.endswith(".ass")]
         assert len(videos) == 10
+        assert len(asss) == 1
+        assert len(srts) == 1
         assert "clip_titles.csv" in names
+        assert "posting_plan.csv" in names
         assert "README.txt" in names
 
         # CSV has the required columns and one row per clip
@@ -93,12 +110,18 @@ def test_build_zip_contents(fresh_db, project):
         assert rows[0]["title"] == "Clip number 1"
         assert rows[0]["hook"] == "Hook 0"
 
+        plan = list(csv.DictReader(io.StringIO(zf.read("posting_plan.csv").decode("utf-8"))))
+        assert len(plan) == 10
+        assert {"caption", "hashtags", "cta", "price", "score"} <= set(plan[0].keys())
+        assert plan[0]["cta"] == "CTA 0"
+
         # the video bytes really are in the archive
         first = zf.read(videos[0])
         assert len(first) > 100
 
         readme = zf.read("README.txt").decode("utf-8")
         assert "Clip number 1" in readme
+        assert "posting_plan.csv" in readme
 
     zip_path.unlink()
 
@@ -141,7 +164,7 @@ def test_deliver_endpoint_marks_project_delivered(client, fresh_db, project, tmp
 
 
 def test_deliver_endpoint_refuses_incomplete_projects(client, fresh_db, project):
-    _make_clips(fresh_db, project, 4)
+    _make_clips(fresh_db, project, 0, rejected=4)
     fresh_db.refresh(project)
     resp = client.post(f"/projects/{project.id}/deliver", follow_redirects=False)
     assert "err=" in resp.headers["location"]

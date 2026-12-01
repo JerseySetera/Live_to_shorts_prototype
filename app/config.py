@@ -1,6 +1,9 @@
-"""Central configuration for the local LIVE-to-Shorts prototype.
+"""Central configuration for the local Live Clip Studio app.
 
 Everything here is local-only: no cloud storage, no external services.
+The app is a Clips Kitty style automatic clipper tuned for live selling:
+it watches a seller's recording, finds the selling moments, frames them for
+9:16, and burns in captions, price badges and calls to action.
 """
 
 from __future__ import annotations
@@ -12,8 +15,8 @@ import threading
 import time
 from pathlib import Path
 
-APP_NAME = "LIVE-to-Shorts"
-APP_VERSION = "1.0.0"
+APP_NAME = "Live Clip Studio"
+APP_VERSION = "2.0.0"
 
 # ---------------------------------------------------------------- folders ----
 BASE_DIR = Path(__file__).resolve().parent.parent  # live-to-shorts/
@@ -48,6 +51,12 @@ TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
 CLIPS_DIR = DATA_DIR / "clips"
 EXPORTS_DIR = DATA_DIR / "exports"
 TEMP_DIR = DATA_DIR / "temp"
+CHAT_DIR = DATA_DIR / "chat"
+PRODUCTS_DIR = DATA_DIR / "products"
+ANALYSIS_DIR = DATA_DIR / "analysis"
+# Small H.264 review copies of the source (written during analysis) so the
+# browser never has to decode a 4K / HEVC original.
+PROXIES_DIR = DATA_DIR / "proxies"
 
 TEMPLATES_DIR = APP_DIR / "templates"
 STATIC_DIR = APP_DIR / "static"
@@ -60,11 +69,25 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 # -------------------------------------------------------------- validation ----
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi"}
 ALLOWED_SRT_EXTENSIONS = {".srt"}
+ALLOWED_CHAT_EXTENSIONS = {".csv", ".txt", ".json", ".jsonl"}
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
-MAX_SOURCE_DURATION_SECONDS = 60 * 60  # 60 minutes
-CLIP_MIN_DURATION = 15  # seconds
-CLIP_MAX_DURATION = 45  # seconds
-MAX_SELECTED_CLIPS = 10
+# Live-selling recordings are long. Four hours is the supported ceiling; the
+# analysis pass reads the file in one stream and keeps only per-second numbers,
+# so a longer stream is a time cost, not a memory cost.
+MAX_SOURCE_DURATION_SECONDS = 4 * 60 * 60  # 4 hours
+MAX_SOURCE_DURATION_MINUTES = MAX_SOURCE_DURATION_SECONDS // 60
+
+# A live-selling clip has room to breathe: show the product, the price, the
+# reaction. Clips Kitty keeps every moment that clears the bar; this app does
+# the same but offers a target count for the old 10-clip package workflow.
+CLIP_MIN_DURATION = 12  # seconds
+CLIP_MAX_DURATION = 60  # seconds
+CLIP_TARGET_SECONDS = 30
+CLIP_TARGET_COUNT = 10
+MIN_DELIVERY_CLIPS = 1
+# Backwards-compatible name for callers that still ask for the old target.
+MAX_SELECTED_CLIPS = CLIP_TARGET_COUNT
 
 OUTPUT_WIDTH = 1080
 OUTPUT_HEIGHT = 1920
@@ -72,6 +95,7 @@ OUTPUT_FPS = 30
 DEFAULT_PACKAGE_PRICE = 1888.0
 
 LANGUAGES = ["English", "Tagalog", "Taglish", "Other"]
+PLATFORMS = ["TikTok Live", "Facebook Live", "Shopee Live", "Lazada Live", "YouTube Live", "Other"]
 PRODUCT_CATEGORIES = [
     "Beauty & Personal Care",
     "Fashion & Apparel",
@@ -85,14 +109,28 @@ PRODUCT_CATEGORIES = [
     "Other",
 ]
 
+# Clip categories are live-selling behaviours, not generic content types.
 CLIP_CATEGORIES = [
     "Product demonstration",
-    "Product benefit",
-    "Customer FAQ",
-    "Product comparison",
-    "Interesting explanation",
-    "Genuine offer",
+    "Price drop",
+    "Bundle deal",
+    "Scarcity / urgency",
+    "Social proof",
+    "Objection handling",
+    "Giveaway",
+    "Try-on / sizing",
+    "Comparison",
+    "Unboxing",
+    "Testimonial",
+    "Call to action",
 ]
+
+# How a clip is framed. "crop" follows the old left/center/right presets;
+# "blur_pad" keeps the whole frame (important when the seller holds a product
+# across the frame); "split" puts the seller on top and a product card below;
+# "vertical" is a straight 9:16 pass-through for vertical livestreams.
+CLIP_LAYOUTS = ["crop", "blur_pad", "split", "vertical"]
+CROP_POSITIONS = ["left", "center", "right"]
 
 # --------------------------------------------------------------- settings ----
 DEFAULT_SETTINGS: dict = {
@@ -102,6 +140,7 @@ DEFAULT_SETTINGS: dict = {
     "whisper_model": "small",
     "whisper_device": "cpu",
     "whisper_compute_type": "int8",
+    "whisper_word_timestamps": True,
     # "standard" = 1080x1920, "preview" = 540x960 (faster local drafts)
     "export_mode": "standard",
     "burn_subtitles": True,
@@ -109,8 +148,29 @@ DEFAULT_SETTINGS: dict = {
     "video_preset": "veryfast",
     "video_crf": "20",
     "default_language": "English",
-    "subtitle_font_size": 54,
-    "hook_font_size": 58,
+    "subtitle_font_size": 64,
+    "hook_font_size": 70,
+    # --- clip detection -----------------------------------------------------
+    "clip_target_count": 10,
+    "clip_min_seconds": CLIP_MIN_DURATION,
+    "clip_max_seconds": CLIP_MAX_DURATION,
+    "clip_target_seconds": CLIP_TARGET_SECONDS,
+    "max_candidates": 40,
+    "quality_bar": 55,
+    "analysis_audio": True,
+    "analysis_visual": True,
+    "analysis_chat": True,
+    "llm_copy_enabled": True,
+    # --- framing and overlays ----------------------------------------------
+    "default_layout": "crop",
+    "caption_style": "karaoke",
+    "price_badge_enabled": True,
+    "cta_banner_enabled": True,
+    "watermark_text": "",
+    # --- performance --------------------------------------------------------
+    # Use the GPU video decoder (NVIDIA CUDA) for analysis when present; the
+    # app falls back to the CPU automatically if it fails.
+    "hardware_decode": True,
 }
 
 _settings_lock = threading.Lock()
@@ -131,6 +191,10 @@ def create_directories() -> None:
         CLIPS_DIR,
         EXPORTS_DIR,
         TEMP_DIR,
+        CHAT_DIR,
+        PRODUCTS_DIR,
+        ANALYSIS_DIR,
+        PROXIES_DIR,
     ):
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -178,6 +242,87 @@ def output_size() -> tuple[int, int]:
     if load_settings().get("export_mode") == "preview":
         return 540, 960
     return OUTPUT_WIDTH, OUTPUT_HEIGHT
+
+
+def clip_limits() -> tuple[float, float, float]:
+    """(min, max, target) clip length in seconds, from Settings."""
+    settings = load_settings()
+    try:
+        minimum = float(settings.get("clip_min_seconds", CLIP_MIN_DURATION))
+        maximum = float(settings.get("clip_max_seconds", CLIP_MAX_DURATION))
+        target = float(settings.get("clip_target_seconds", CLIP_TARGET_SECONDS))
+    except (TypeError, ValueError):
+        minimum, maximum, target = CLIP_MIN_DURATION, CLIP_MAX_DURATION, CLIP_TARGET_SECONDS
+    minimum = max(5.0, minimum)
+    maximum = max(minimum + 3.0, maximum)
+    target = max(minimum, min(maximum, target))
+    return minimum, maximum, target
+
+
+def quality_bar() -> float:
+    try:
+        return max(0.0, min(100.0, float(load_settings().get("quality_bar", 55))))
+    except (TypeError, ValueError):
+        return 55.0
+
+
+# ----------------------------------------------------------- performance -----
+
+
+def worker_threads() -> int:
+    """Threads for heavy local work. Two cores stay free for the UI/browser,
+    and the cap keeps per-thread 4K frame buffers from eating RAM."""
+    cores = os.cpu_count() or 4
+    return max(1, min(8, cores - 2))
+
+
+_hw_cache: dict = {}
+
+
+def hw_decode_accel() -> str | None:
+    """'cuda' when FFmpeg supports it and an NVIDIA driver is present."""
+    if not load_settings().get("hardware_decode", True):
+        return None
+    if "value" in _hw_cache:
+        return _hw_cache["value"]
+    value = None
+    ffmpeg = find_binary("ffmpeg")
+    if ffmpeg and shutil.which("nvidia-smi"):
+        try:
+            import subprocess
+
+            out = subprocess.run(
+                [ffmpeg, "-hide_banner", "-hwaccels"], capture_output=True, text=True, timeout=15
+            ).stdout
+            if "cuda" in out.split():
+                value = "cuda"
+        except Exception:  # noqa: BLE001 - optional speed-up only
+            value = None
+    _hw_cache["value"] = value
+    return value
+
+
+def memory_info() -> dict:
+    """Total/available RAM in GB (psutil is optional)."""
+    try:
+        import psutil
+
+        vm = psutil.virtual_memory()
+        return {
+            "available": True,
+            "total_gb": round(vm.total / 1024 ** 3, 1),
+            "free_gb": round(vm.available / 1024 ** 3, 1),
+            "percent_used": vm.percent,
+        }
+    except Exception:  # noqa: BLE001
+        return {"available": False, "total_gb": 0, "free_gb": 0, "percent_used": 0}
+
+
+def disk_free_bytes(path: Path | None = None) -> int:
+    try:
+        return shutil.disk_usage(str(path or DATA_DIR)).free
+    except OSError:
+        return 0
 
 
 # ---------------------------------------------------------------- ffmpeg -----

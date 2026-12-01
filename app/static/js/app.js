@@ -78,14 +78,26 @@
         window.alert("Choose a video file first.");
         return;
       }
+      var file = fileInput.files[0];
       var xhr = new XMLHttpRequest();
-      xhr.open("POST", uploadForm.action);
+      // Raw body to the streaming endpoint: the server writes it to disk once
+      // (no multipart spooling into the system temp folder).
+      var baseAction = uploadForm.action.split("?")[0].replace(/\/$/, "");
+      xhr.open("POST", baseAction + "/stream?filename=" + encodeURIComponent(file.name));
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      var submitBtn = uploadForm.querySelector("button[type=submit]");
+      if (submitBtn) submitBtn.disabled = true;
+      window.onbeforeunload = function () { return "An upload is in progress."; };
       xhr.upload.addEventListener("progress", function (e) {
         if (!e.lengthComputable || !progressBar) return;
         var pct = Math.round((e.loaded / e.total) * 100);
         progressBar.style.width = pct + "%";
         if (progressPct) progressPct.textContent = pct + "%";
         if (progressState) progressState.textContent = pct < 100 ? "Uploading…" : "Validating with FFprobe…";
+      });
+      xhr.addEventListener("loadend", function () {
+        window.onbeforeunload = null;
+        if (submitBtn) submitBtn.disabled = false;
       });
       xhr.addEventListener("load", function () {
         // Server answers with a redirect (303) - follow it manually.
@@ -108,7 +120,8 @@
       xhr.addEventListener("error", function () {
         if (progressState) progressState.textContent = "Network error during upload";
       });
-      xhr.send(new FormData(uploadForm));
+      if (progressBox) progressBox.classList.add("show");
+      xhr.send(file);
     });
   }
 

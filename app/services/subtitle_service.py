@@ -83,7 +83,23 @@ def shift_segments(segments: list[dict], offset: float, duration: float) -> list
         end = min(duration, end)
         if end - start <= 0.02:
             continue
-        out.append({"start": round(start, 3), "end": round(end, 3), "text": str(seg.get("text", "")).strip()})
+        entry = {"start": round(start, 3), "end": round(end, 3), "text": str(seg.get("text", "")).strip()}
+        words = []
+        for word in seg.get("words") or []:
+            w_start = float(word.get("start", 0)) - offset
+            w_end = float(word.get("end", 0)) - offset
+            if w_end <= 0 or w_start >= duration:
+                continue
+            words.append(
+                {
+                    "start": round(max(0.0, w_start), 3),
+                    "end": round(min(duration, w_end), 3),
+                    "word": str(word.get("word", "")).strip(),
+                }
+            )
+        if words:
+            entry["words"] = words
+        out.append(entry)
     return out
 
 

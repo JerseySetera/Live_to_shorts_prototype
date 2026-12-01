@@ -13,6 +13,7 @@ import threading
 import time
 import traceback
 from datetime import datetime
+from pathlib import Path
 from typing import Callable
 
 from sqlalchemy.orm import Session
@@ -25,12 +26,14 @@ from app.models import (
     JobStatus,
     JobType,
     ProcessingJob,
+    Product,
     Project,
     ProjectStatus,
     Transcript,
 )
 from app.services import (
-    highlight_service,
+    analysis_service,
+    ass_service,
     packaging_service,
     status_service,
     subtitle_service,
@@ -40,12 +43,72 @@ from app.services import (
 
 logger = logging.getLogger("lts.jobs")
 
+# Re-exported for callers that used to import the old delivery constant here.
+MIN_DELIVERY_CLIPS = config.MIN_DELIVERY_CLIPS
+
 MAX_ATTEMPTS = 3
 # Safety net: a job that stops making progress (hung download, stuck FFmpeg,
-# ...) must not block the single-worker queue forever. A RUNNING job older
-# than this is failed so the rest of the queue can move; it stays retryable.
-STALL_TIMEOUT_SECONDS = 60 * 60
+# ...) must not block the single-worker queue forever. The clock is the last
+# progress heartbeat, not the start time: a four-hour livestream can take well
+# over an hour to transcribe on a laptop CPU and is perfectly healthy as long
+# as it keeps reporting progress.
+STALL_TIMEOUT_SECONDS = 30 * 60
 _claim_lock = threading.Lock()
+
+# job_id -> reason ("user" | "stalled") for RUNNING jobs that must stop.
+_cancel_requests: dict[int, str] = {}
+_cancel_lock = threading.Lock()
+
+
+class JobCancelled(BaseException):
+    """Raised inside a running job when the operator stops it.
+
+    A BaseException on purpose: the services catch ``Exception`` to degrade
+    gracefully (e.g. analysis continues without audio signals), and a stop
+    request must not be swallowed as "signals unavailable".
+    """
+
+
+def request_cancel(job_id: int, reason: str = "user") -> None:
+    with _cancel_lock:
+        _cancel_requests[job_id] = reason
+    _kill_ffmpeg_children()
+
+
+def _cancel_reason(job_id: int) -> str | None:
+    with _cancel_lock:
+        return _cancel_requests.get(job_id)
+
+
+def _clear_cancel(job_id: int) -> None:
+    with _cancel_lock:
+        _cancel_requests.pop(job_id, None)
+
+
+def _kill_ffmpeg_children() -> int:
+    """Stop FFmpeg/FFprobe started by this app (only one job runs at a time).
+
+    Ending the child process makes the job's read loop hit end-of-stream at
+    once, so a stop request is honoured even while FFmpeg is mid-file.
+    """
+    try:
+        import os
+
+        import psutil
+    except Exception:  # noqa: BLE001 - psutil optional: progress check still stops it
+        return 0
+    killed = 0
+    try:
+        for child in psutil.Process(os.getpid()).children(recursive=True):
+            try:
+                if child.name().lower().startswith(("ffmpeg", "ffprobe")):
+                    child.kill()
+                    killed += 1
+            except psutil.Error:
+                continue
+    except psutil.Error:
+        return killed
+    return killed
 
 JobHandler = Callable[[ProcessingJob, Session, Callable[[float], None]], None]
 
@@ -107,11 +170,19 @@ def retry(db: Session, job: ProcessingJob) -> ProcessingJob:
 
 
 def cancel(db: Session, job: ProcessingJob) -> ProcessingJob:
+    """Cancel a queued job, or ask a running one to stop.
+
+    A running job stops at its next progress tick (Whisper, analysis) or as
+    soon as its FFmpeg process is ended (renders); the worker then records it
+    as CANCELLED and moves on to the next job.
+    """
     if job.status == JobStatus.PENDING:
         job.status = JobStatus.CANCELLED
         job.completed_at = datetime.utcnow()
         db.add(job)
         db.commit()
+    elif job.status == JobStatus.RUNNING:
+        request_cancel(job.id, "user")
     return job
 
 
@@ -166,63 +237,27 @@ def _handle_transcribe(job: ProcessingJob, db: Session, progress: Callable[[floa
         language=payload.get("language") or project.language,
         progress_cb=progress,
         project_id=project.id,
+        duration=float(project.source_duration or 0.0),
     )
     _save_transcript(db, project, text, segments, srt_path, origin="whisper")
 
 
-def _handle_highlights(job: ProcessingJob, db: Session, progress: Callable[[float], None]) -> None:
+def _handle_analyze(job: ProcessingJob, db: Session, progress: Callable[[float], None]) -> None:
+    """Live-selling auto-clipper: transcript + room + chat + catalog -> clips."""
     project = db.get(Project, job.project_id)
     if project is None:
         raise RuntimeError("Project no longer exists.")
-    transcript = project.transcript
-    if transcript is None:
-        raise RuntimeError("Transcribe the recording first (or paste a transcript).")
+    payload = json.loads(job.payload_json or "{}")
+    analysis_service.analyze_project(db, project, progress_cb=progress, payload=payload)
 
-    segments = subtitle_service.load_json_segments(transcript.segments_json)
-    if not segments:
-        raise RuntimeError("The stored transcript has no timestamped segments.")
-    source_duration = project.source_duration or max(
-        (float(s.get("end", 0)) for s in segments), default=0.0
-    )
 
-    suggestions = highlight_service.suggest(
-        segments=segments,
-        product_details=project.product_details,
-        category=project.product_category,
-        language=project.language,
-        source_duration=source_duration,
-        transcript_text=transcript.transcript_text,
-        progress_cb=progress,
-    )
+def _handle_highlights(job: ProcessingJob, db: Session, progress: Callable[[float], None]) -> None:
+    """Old 'highlights' jobs now use the deterministic live-selling analysis.
 
-    existing_starts = [c.start_time for c in project.clips]
-    added = 0
-    for order, item in enumerate(suggestions, start=1):
-        if any(abs(item["start_time"] - s) < 0.5 for s in existing_starts):
-            continue
-        clip = Clip(
-            project_id=project.id,
-            start_time=item["start_time"],
-            end_time=item["end_time"],
-            category=item["category"],
-            title=item["title"],
-            hook=item["hook"],
-            caption=item["caption"],
-            cta=item["cta"],
-            transcript_evidence=item["transcript_evidence"],
-            explanation=item["explanation"],
-            status=ClipStatus.CANDIDATE,
-            origin="ollama",
-            sort_order=order,
-        )
-        db.add(clip)
-        added += 1
-    db.commit()
-    if added == 0:
-        raise RuntimeError(
-            "All suggestions from the local model overlapped existing candidates. "
-            "Review the current candidates or add clips manually."
-        )
+    Ollama is only an optional copy polish inside that pass; it is no longer a
+    hard requirement, so the pipeline keeps working fully offline.
+    """
+    _handle_analyze(job, db, progress)
 
 
 def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[float], None]) -> None:
@@ -245,10 +280,59 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
         all_segments = subtitle_service.load_json_segments(transcript.segments_json)
         segments = subtitle_service.clip_segments(all_segments, clip.start_time, clip.end_time)
 
+    # SRT is written for the delivery package, even when ASS does the burn-in.
     subtitle_service.write_clip_subtitles(clip_dir, segments, clip.duration)
     subtitle_service.write_hook_subtitle(clip_dir, clip.hook, clip.duration)
 
     out_w, out_h = config.output_size()
+
+    layout = str(clip.layout or settings.get("default_layout") or "crop").lower()
+    if layout not in config.CLIP_LAYOUTS:
+        layout = "crop"
+
+    # A split layout needs a product card; without one, keep the full frame.
+    product_image: Path | None = None
+    product = db.get(Product, clip.product_id) if clip.product_id else None
+    if product is not None and getattr(product, "image_path", ""):
+        source_image = Path(product.image_path)
+        if source_image.exists():
+            suffix = source_image.suffix.lower() or ".png"
+            product_image = clip_dir / f"product{suffix}"
+            try:
+                product_image.write_bytes(source_image.read_bytes())
+            except OSError:
+                product_image = None
+    if layout == "split" and product_image is None:
+        layout = "blur_pad"
+
+    burn = bool(settings.get("burn_subtitles", True))
+    add_hook = bool(settings.get("add_hook_overlay", True))
+    width = out_w
+    height = out_h
+    ass_path = None
+    if burn or add_hook or clip.price_text or clip.offer_text or clip.cta or settings.get("watermark_text"):
+        show_captions = segments if burn else []
+        show_hook = clip.hook if add_hook else ""
+        badge = ""
+        if settings.get("price_badge_enabled", True):
+            badge = clip.price_text or clip.badge_text
+        offer = clip.offer_text if settings.get("price_badge_enabled", True) else ""
+        cta = clip.cta if settings.get("cta_banner_enabled", True) else ""
+        watermark = str(settings.get("watermark_text", "") or "")
+        ass_path = ass_service.write_clip_ass(
+            clip_dir,
+            show_captions,
+            clip.duration,
+            hook=show_hook,
+            price_badge=badge,
+            offer_text=offer,
+            cta=cta,
+            watermark=watermark,
+            style=str(settings.get("caption_style", "karaoke")),
+            width=width,
+            height=height,
+        )
+
     output = clip_dir / "clip.mp4"
     video_service.render_clip(
         source=project.source_video_path,
@@ -258,13 +342,16 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
         crop_position=clip.crop_position,
         srt_path=clip_dir / "clip.srt" if segments and clip.subtitle_enabled else None,
         hook_srt_path=clip_dir / "hook.srt" if clip.hook.strip() else None,
+        ass_path=ass_path,
+        product_image=product_image,
+        layout=layout,
         width=out_w,
         height=out_h,
         fps=config.OUTPUT_FPS,
         preset=str(settings.get("video_preset", "veryfast")),
         crf=str(settings.get("video_crf", "20")),
-        burn_subtitles=bool(settings.get("burn_subtitles", True)),
-        add_hook=bool(settings.get("add_hook_overlay", True)),
+        burn_subtitles=burn,
+        add_hook=add_hook,
         progress_cb=progress,
     )
 
@@ -294,6 +381,7 @@ def _handle_package(job: ProcessingJob, db: Session, progress: Callable[[float],
 HANDLERS: dict[str, JobHandler] = {
     JobType.TRANSCRIBE: _handle_transcribe,
     JobType.HIGHLIGHTS: _handle_highlights,
+    JobType.ANALYZE: _handle_analyze,
     JobType.RENDER_CLIP: _handle_render_clip,
     JobType.PACKAGE: _handle_package,
 }
@@ -319,17 +407,23 @@ def run_job(job_id: int) -> None:
     last_update = {"t": 0.0, "value": -1.0}
 
     def progress(value: float) -> None:
+        if _cancel_reason(job_id):
+            raise JobCancelled()
         now = time.time()
         value = max(0.0, min(1.0, float(value)))
         if value >= 1.0 or now - last_update["t"] >= 0.4 or value - last_update["value"] >= 0.05:
             last_update.update(t=now, value=value)
             job.progress = round(value, 3)
+            job.heartbeat_at = datetime.utcnow()
             db.add(job)
             db.commit()
 
     logger.info("Job %s started (%s)", job.id, job.job_type)
     try:
         handler(job, db, progress)
+        if _cancel_reason(job_id):
+            # FFmpeg was killed under the job but it unwound without a tick.
+            raise JobCancelled()
         job.status = JobStatus.COMPLETED
         job.progress = 1.0
         job.error_message = ""
@@ -338,7 +432,13 @@ def run_job(job_id: int) -> None:
         db.commit()
         logger.info("Job %s completed (%s)", job.id, job.job_type)
         _sync_project_status(db, job.project_id)
+    except JobCancelled:
+        _record_cancel(db, job_id)
     except Exception as exc:  # noqa: BLE001 - job failures must be recorded, not swallowed
+        if _cancel_reason(job_id):
+            # A killed FFmpeg surfaces as a VideoError/SignalError: it was a stop.
+            _record_cancel(db, job_id)
+            return
         db.rollback()
         message = str(exc).strip() or exc.__class__.__name__
         logger.error("Job %s failed: %s\n%s", job.id, message, traceback.format_exc(limit=4))
@@ -359,7 +459,48 @@ def run_job(job_id: int) -> None:
         db.commit()
         _sync_project_status(db, job.project_id)
     finally:
+        _clear_cancel(job_id)
         db.close()
+        # Whisper/NumPy buffers from a long job should not linger while the
+        # next job (often a render) starts.
+        import gc
+
+        gc.collect()
+
+
+def _record_cancel(db: Session, job_id: int) -> None:
+    """Persist a stopped job: CANCELLED for the operator, FAILED when stalled."""
+    reason = _cancel_reason(job_id) or "user"
+    db.rollback()
+    job = db.get(ProcessingJob, job_id)
+    if job is None:
+        return
+    now = datetime.utcnow()
+    if reason == "stalled":
+        job.status = JobStatus.FAILED
+        job.error_message = (
+            f"Stopped after {STALL_TIMEOUT_SECONDS // 60} minutes without progress - the job "
+            "looks stuck. Retry it, or use the manual transcript fallback."
+        )
+    else:
+        job.status = JobStatus.CANCELLED
+        job.error_message = "Stopped by the operator."
+    job.completed_at = now
+    db.add(job)
+    if job.job_type == JobType.RENDER_CLIP and job.clip_id:
+        clip = db.get(Clip, job.clip_id)
+        if clip is not None and clip.status != ClipStatus.APPROVED:
+            output = Path(clip.output_path) if clip.output_path else None
+            if output is None or not output.exists():
+                # Half-written render was removed: back to "chosen, not rendered".
+                clip.status = ClipStatus.SELECTED if reason == "user" else ClipStatus.FAILED
+                clip.output_path = ""
+                clip.last_error = "" if reason == "user" else job.error_message
+                clip.updated_at = now
+                db.add(clip)
+    db.commit()
+    logger.warning("Job %s %s (%s)", job_id, job.status.lower(), reason)
+    _sync_project_status(db, job.project_id)
 
 
 def _sync_project_status(db: Session, project_id: int | None) -> None:
@@ -386,9 +527,12 @@ def _fail_if_stalled(db: Session, job: ProcessingJob, now: datetime) -> bool:
     Returns True when the job was failed, so the caller can fall through and
     claim the next pending job instead of waiting forever.
     """
-    if job.started_at is None:
+    last_alive = job.heartbeat_at or job.started_at
+    if last_alive is None:
         return False
-    elapsed = (now - job.started_at).total_seconds()
+    if job.started_at and job.heartbeat_at and job.started_at > job.heartbeat_at:
+        last_alive = job.started_at  # heartbeat left over from a previous attempt
+    elapsed = (now - last_alive).total_seconds()
     if elapsed < STALL_TIMEOUT_SECONDS:
         return False
     minutes = int(elapsed // 60)
@@ -452,12 +596,32 @@ def claim_next_job() -> int | None:
             job.attempts = (job.attempts or 0) + 1
             job.progress = 0.0
             job.started_at = datetime.utcnow()
+            job.heartbeat_at = job.started_at
             job.error_message = ""
             db.add(job)
             db.commit()
             return job.id
         finally:
             db.close()
+
+
+def check_running_stall(now: datetime) -> int | None:
+    """Ask a RUNNING job without a recent heartbeat to stop. Returns its id."""
+    db = SessionLocal()
+    try:
+        job = db.query(ProcessingJob).filter(ProcessingJob.status == JobStatus.RUNNING).first()
+        if job is None:
+            return None
+        last_alive = job.heartbeat_at or job.started_at
+        if last_alive is None or (now - last_alive).total_seconds() < STALL_TIMEOUT_SECONDS:
+            return None
+        if _cancel_reason(job.id):
+            return job.id
+        logger.error("Job %s has not reported progress since %s - stopping it", job.id, last_alive)
+        request_cancel(job.id, "stalled")
+        return job.id
+    finally:
+        db.close()
 
 
 class JobWorker(threading.Thread):
@@ -471,8 +635,21 @@ class JobWorker(threading.Thread):
     def stop(self) -> None:
         self._stop_event.set()
 
+    def _watchdog(self) -> None:
+        """Stop the RUNNING job when it stops reporting progress.
+
+        The worker thread itself is blocked inside the job, so the stall
+        check has to live on a second thread.
+        """
+        while not self._stop_event.wait(60):
+            try:
+                check_running_stall(datetime.utcnow())
+            except Exception:  # pragma: no cover - defensive
+                logger.exception("Stall watchdog failed")
+
     def run(self) -> None:
         logger.info("Job worker started (one job at a time, polling every %.1fs)", self.poll_interval)
+        threading.Thread(target=self._watchdog, name="lts-job-watchdog", daemon=True).start()
         while not self._stop_event.is_set():
             try:
                 job_id = claim_next_job()

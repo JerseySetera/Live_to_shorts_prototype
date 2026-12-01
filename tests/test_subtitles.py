@@ -107,15 +107,15 @@ def test_evidence_found_checks_transcript():
 def test_normalise_suggestion_clamps_and_validates():
     raw = {
         "start": 10,
-        "end": 200,           # longer than the 45 s maximum
+        "end": 200,           # longer than the 60 s maximum
         "category": "unknown category",
         "title": "A title",
         "transcript_evidence": "some quote",
     }
     norm = highlight_service.normalise_suggestion(raw, source_duration=180)
     assert norm is not None
-    assert norm["end_time"] - norm["start_time"] == pytest.approx(45)
-    assert norm["category"] == "Product benefit"  # unknown categories fall back
+    assert norm["end_time"] - norm["start_time"] == pytest.approx(60)
+    assert norm["category"] == "Product demonstration"  # unknown categories fall back
     assert norm["start_time"] >= 0 and norm["end_time"] <= 180
 
 
@@ -124,9 +124,9 @@ def test_normalise_suggestion_rejects_bad_input():
     assert highlight_service.normalise_suggestion({}, 180) is None
     assert highlight_service.normalise_suggestion({"start": "x", "end": "y"}, 180) is None
     assert highlight_service.normalise_suggestion("not a dict", 180) is None
-    # a too-short suggestion is stretched to the 15 s minimum instead of dropped
-    short = highlight_service.normalise_suggestion({"start": 0, "end": 10, "title": "T"}, 180)
-    assert short is not None and short["end_time"] == pytest.approx(15.0)
+    # a too-short suggestion is stretched to the 12 s minimum instead of dropped
+    short = highlight_service.normalise_suggestion({"start": 0, "end": 5, "title": "T"}, 180)
+    assert short is not None and short["end_time"] == pytest.approx(12.0)
 
 
 def test_normalise_suggestion_parses_timestamps():

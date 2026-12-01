@@ -16,8 +16,52 @@ from app import config
 
 _SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
-MAX_UPLOAD_BYTES = 6 * 1024 * 1024 * 1024  # 6 GB local safety cap
+# A four-hour 4K livestream at ~20 Mbps is ~38 GB, so the hard cap is a
+# sanity limit only; the real limit is free disk space (checked up front).
+MAX_UPLOAD_BYTES = 80 * 1024 * 1024 * 1024
+# Keep this much disk free after an upload for renders, proxies and the DB.
+DISK_RESERVE_BYTES = 2 * 1024 * 1024 * 1024
 CHUNK_SIZE = 1024 * 1024  # 1 MB
+
+
+def _gb(value: float) -> str:
+    return f"{value / 1024 ** 3:.1f} GB"
+
+
+def space_problem(incoming_bytes: int, folder: Path) -> str:
+    """Human-readable reason an upload of this size cannot fit, or ''."""
+    if incoming_bytes > MAX_UPLOAD_BYTES:
+        return (
+            f"File is {_gb(incoming_bytes)} - over the {_gb(MAX_UPLOAD_BYTES)} upload limit. "
+            "Use 'Link a file on this computer' instead (no copy is made)."
+        )
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(str(folder)).free
+    except OSError:
+        return ""
+    if incoming_bytes and incoming_bytes + DISK_RESERVE_BYTES > free:
+        return (
+            f"Not enough disk space: the file is {_gb(incoming_bytes)} but only {_gb(free)} is free "
+            f"(keep {_gb(DISK_RESERVE_BYTES)} spare). Free up space, or use 'Link a file on this "
+            "computer' so no copy is made."
+        )
+    return ""
+
+
+async def save_stream(chunks, dest: Path) -> int:
+    """Write an async byte stream (raw request body) to disk. Returns bytes."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with dest.open("wb") as handle:
+        async for chunk in chunks:
+            if not chunk:
+                continue
+            written += len(chunk)
+            if written > MAX_UPLOAD_BYTES:
+                raise ValueError(f"File is larger than the {_gb(MAX_UPLOAD_BYTES)} upload limit.")
+            handle.write(chunk)
+    return written
 
 
 def safe_filename(name: str, fallback: str = "video") -> str:
@@ -69,7 +113,7 @@ async def save_upload(upload, dest: Path) -> int:
             if written > MAX_UPLOAD_BYTES:
                 handle.close()
                 dest.unlink(missing_ok=True)
-                raise ValueError("File is larger than the 6 GB local upload limit.")
+                raise ValueError(f"File is larger than the {_gb(MAX_UPLOAD_BYTES)} upload limit.")
             handle.write(chunk)
     return written
 
@@ -173,3 +217,49 @@ def copy_file(src: Path, dest: Path) -> Path:
 
 def open_binary(path: Path) -> BinaryIO:  # pragma: no cover - trivial
     return path.open("rb")
+
+
+# ------------------------------------------------------------ review proxy --
+# The proxy file can be locked by a browser that is still playing it (Windows
+# refuses to delete an open file), so it is bound to its source by a tiny
+# stamp file instead of by timestamps: a stale proxy is simply never used.
+
+
+def proxy_path(project_id: int) -> Path:
+    return config.PROXIES_DIR / f"project_{project_id}.mp4"
+
+
+def _proxy_stamp_path(project_id: int) -> Path:
+    return config.PROXIES_DIR / f"project_{project_id}.source.txt"
+
+
+def _source_signature(source: str | Path) -> str:
+    path = Path(str(source or ""))
+    try:
+        stat = path.stat()
+    except OSError:
+        return ""
+    return f"{path.resolve()}|{stat.st_size}|{int(stat.st_mtime)}"
+
+
+def proxy_is_current(project_id: int, source: str | Path) -> bool:
+    proxy = proxy_path(project_id)
+    signature = _source_signature(source)
+    if not signature or not proxy.exists():
+        return False
+    try:
+        return _proxy_stamp_path(project_id).read_text(encoding="utf-8").strip() == signature
+    except OSError:
+        return False
+
+
+def mark_proxy_current(project_id: int, source: str | Path) -> None:
+    signature = _source_signature(source)
+    if signature:
+        write_text(_proxy_stamp_path(project_id), signature)
+
+
+def drop_proxy(project_id: int) -> None:
+    delete_path(_proxy_stamp_path(project_id))
+    delete_path(proxy_path(project_id))
+

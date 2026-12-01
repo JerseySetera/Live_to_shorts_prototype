@@ -195,42 +195,54 @@ def clip_dir_for(clip_id: int) -> Path:
     return folder
 
 
-def build_render_command(
-    ffmpeg_bin: str,
-    source: str | Path,
-    start: float,
-    end: float,
-    output: str | Path,
+def _crop_chain(width: int, height: int, frac: float) -> str:
+    return (
+        f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={width}:{height}:x='(in_w-{width})*{frac:.2f}':y='(in_h-{height})/2',"
+        "setsar=1"
+    )
+
+
+def _blur_pad_chain(width: int, height: int) -> str:
+    """Full frame on a blurred copy of itself (keeps a held-up product intact)."""
+    return (
+        "split=2[bg][fg];"
+        f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={width}:{height},boxblur=luma_radius=40:luma_power=2[bg2];"
+        f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos[fg2];"
+        "[bg2][fg2]overlay=(W-w)/2:(H-h)/2,setsar=1"
+    )
+
+
+def _video_chain(layout: str, width: int, height: int, frac: float) -> str:
+    layout = str(layout or "crop").lower()
+    if layout == "vertical":
+        return _crop_chain(width, height, 0.5)
+    if layout == "blur_pad":
+        return _blur_pad_chain(width, height)
+    return _crop_chain(width, height, frac)
+
+
+def _subtitle_filters(
     *,
-    width: int = 1080,
-    height: int = 1920,
-    fps: int = 30,
-    crop_position: str = "center",
-    srt_name: str | None = None,
-    hook_srt_name: str | None = None,
-    subtitle_font_size: int = 54,
-    hook_font_size: int = 58,
-    preset: str = "veryfast",
-    crf: str = "20",
-    audio: bool = True,
-    progress: bool = True,
+    width: int,
+    height: int,
+    ass_name: str | None,
+    srt_name: str | None,
+    hook_srt_name: str | None,
+    subtitle_font_size: int,
+    hook_font_size: int,
 ) -> list[str]:
-    """Build the FFmpeg argv used to render one vertical clip (pure function).
-
-    Subtitle files are referenced by *relative* file name, so the caller runs
-    FFmpeg with cwd set to the clip folder. That avoids every Windows path
-    escaping problem in the filtergraph parser.
-    """
-    start = max(0.0, float(start))
-    duration = max(0.1, float(end) - start)
-    frac = CROP_OFFSET.get(str(crop_position).lower(), 0.5)
-
-    filters = [
-        f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos",
-        f"crop={width}:{height}:x='(in_w-{width})*{frac:.2f}':y='(in_h-{height})/2'",
-        "setsar=1",
-        f"fps={fps}",
-    ]
+    """ASS wins over SRT; both stay supported so old renders keep working."""
+    filters: list[str] = []
+    if ass_name:
+        filters.append(f"ass={ass_name}")
+        return filters
+    # Font sizes in Settings are for 1080x1920; keep them proportional in
+    # 540x960 preview mode instead of covering half the frame.
+    factor = max(0.25, min(1.0, float(height) / 1920.0))
+    subtitle_font_size = max(10, int(round(subtitle_font_size * factor)))
+    hook_font_size = max(10, int(round(hook_font_size * factor)))
     if srt_name:
         filters.append(
             f"subtitles={srt_name}:original_size={width}x{height}:"
@@ -245,6 +257,78 @@ def build_render_command(
             "OutlineColour=&H00000000,BorderStyle=3,BackColour=&HA0000000,Outline=2,Shadow=0,"
             "Alignment=1,MarginV=120,MarginL=60,MarginR=60'"
         )
+    return filters
+
+
+def _split_filter_complex(
+    *,
+    width: int,
+    height: int,
+    fps: int,
+    extras: list[str],
+) -> str:
+    """Seller on top, product card below. Used only when an image is supplied."""
+    top_h = max(2, int(round(height * 0.62 / 2.0)) * 2)
+    bottom_h = max(2, height - top_h)
+    tail = ",".join(["fps=%d" % fps] + extras)
+    return (
+        f"[0:v]scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={width}:{top_h},setsar=1[top];"
+        f"[1:v]scale={width}:{bottom_h}:force_original_aspect_ratio=decrease:flags=lanczos,"
+        f"pad={width}:{bottom_h}:(ow-iw)/2:(oh-ih)/2:color=0x101010,setsar=1[bot];"
+        f"[top][bot]vstack=inputs=2[vstack];"
+        f"[vstack]{tail}[vout]"
+    )
+
+
+def build_render_command(
+    ffmpeg_bin: str,
+    source: str | Path,
+    start: float,
+    end: float,
+    output: str | Path,
+    *,
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+    crop_position: str = "center",
+    srt_name: str | None = None,
+    hook_srt_name: str | None = None,
+    ass_name: str | None = None,
+    subtitle_font_size: int = 54,
+    hook_font_size: int = 58,
+    preset: str = "veryfast",
+    crf: str = "20",
+    audio: bool = True,
+    progress: bool = True,
+    layout: str = "crop",
+    product_image: str | None = None,
+    threads: int | None = None,
+) -> list[str]:
+    """Build the FFmpeg argv used to render one vertical clip (pure function).
+
+    Subtitle/ASS files and the split-layout product image are referenced by
+    *relative* file name, so the caller runs FFmpeg with cwd set to the clip
+    folder. That avoids every Windows path escaping problem in the filtergraph
+    parser.
+    """
+    start = max(0.0, float(start))
+    duration = max(0.1, float(end) - start)
+    frac = CROP_OFFSET.get(str(crop_position).lower(), 0.5)
+    layout = str(layout or "crop").lower()
+    if layout not in ("crop", "blur_pad", "split", "vertical"):
+        layout = "crop"
+
+    extras = _subtitle_filters(
+        width=width,
+        height=height,
+        ass_name=ass_name,
+        srt_name=srt_name,
+        hook_srt_name=hook_srt_name,
+        subtitle_font_size=subtitle_font_size,
+        hook_font_size=hook_font_size,
+    )
+    use_complex = layout == "split" and bool(product_image)
 
     cmd = [
         ffmpeg_bin,
@@ -254,16 +338,38 @@ def build_render_command(
     ]
     if progress:
         cmd += ["-progress", "pipe:1", "-nostats"]
-    cmd += [
-        "-i", str(source),
-        "-ss", f"{start:.3f}",
-        "-t", f"{duration:.3f}",
-        "-map", "0:v:0?",
-    ]
+    if threads:
+        # Caps decoder/encoder threads: a 4K source decoded on every core
+        # holds a full set of reference frames per thread.
+        cmd += ["-threads", str(int(threads))]
+
+    if use_complex:
+        # Input seek so the still image can start at 0 and loop for the clip.
+        cmd += ["-ss", f"{start:.3f}", "-i", str(source), "-loop", "1", "-i", str(product_image)]
+        graph = _split_filter_complex(width=width, height=height, fps=fps, extras=extras)
+        cmd += ["-filter_complex", graph, "-map", "[vout]", "-t", f"{duration:.3f}"]
+    else:
+        # Input seeking (-ss before -i): FFmpeg jumps to the nearest keyframe
+        # instead of decoding the whole recording up to the clip, and the
+        # filter graph sees clip-relative timestamps, so the clip-relative
+        # ASS/SRT captions line up. (Output seeking took minutes per clip on
+        # a 4K source and burned captions against the source timeline.)
+        cmd += [
+            "-ss", f"{start:.3f}",
+            "-i", str(source),
+            "-t", f"{duration:.3f}",
+            "-map", "0:v:0?",
+        ]
+        chain = _video_chain(layout, width, height, frac)
+        vf = ",".join([chain, f"fps={fps}"] + extras)
+        cmd += ["-vf", vf]
+
     if audio:
         cmd += ["-map", "0:a:0?"]
+    if threads:
+        # -threads before -i only covers the decoder; this one is for x264.
+        cmd += ["-threads", str(int(threads))]
     cmd += [
-        "-vf", ",".join(filters),
         "-r", str(fps),
         "-c:v", "libx264",
         "-preset", preset,
@@ -287,6 +393,9 @@ def render_clip(
     crop_position: str = "center",
     srt_path: Path | None = None,
     hook_srt_path: Path | None = None,
+    ass_path: Path | None = None,
+    product_image: Path | None = None,
+    layout: str = "crop",
     width: int | None = None,
     height: int | None = None,
     fps: int = config.OUTPUT_FPS,
@@ -298,6 +407,8 @@ def render_clip(
 ) -> Path:
     """Render one vertical clip, reporting progress 0.0 -> 1.0.
 
+    The optional ASS file carries captions, hook, price badge, CTA and
+    watermark in one overlay. SRT files remain supported for older clips.
     Raises VideoError on failure with the FFmpeg stderr tail attached.
     """
     width = width or config.OUTPUT_WIDTH
@@ -309,16 +420,29 @@ def render_clip(
     if not source.exists():
         raise VideoError(f"Source recording is missing: {source}")
 
+    ass_ok = bool(ass_path and Path(ass_path).exists())
     srt_ok = bool(srt_path and Path(srt_path).exists())
     hook_ok = bool(hook_srt_path and Path(hook_srt_path).exists())
-    # FFmpeg runs inside the folder that holds the relative .srt filenames.
-    cwd = Path(srt_path).parent if (burn_subtitles and srt_ok) else output.parent
-    srt_name = Path(srt_path).name if (burn_subtitles and srt_ok) else None
-    hook_name = Path(hook_srt_path).name if (add_hook and hook_ok) else None
+    image_ok = bool(product_image and Path(product_image).exists())
+
+    # FFmpeg runs inside the folder that holds the relative overlay filenames.
+    if ass_ok:
+        cwd = Path(ass_path).parent
+    elif burn_subtitles and srt_ok:
+        cwd = Path(srt_path).parent
+    else:
+        cwd = output.parent
+
+    ass_name = Path(ass_path).name if ass_ok else None
+    # The ASS document already contains captions/hook/badge/CTA, so SRT is
+    # skipped when it is present (the .srt is still written for packaging).
+    srt_name = Path(srt_path).name if (not ass_ok and burn_subtitles and srt_ok) else None
+    hook_name = Path(hook_srt_path).name if (not ass_ok and add_hook and hook_ok) else None
+    image_name = Path(product_image).name if image_ok else None
 
     settings = config.load_settings()
-    sub_size = int(settings.get("subtitle_font_size", 54))
-    hook_size = int(settings.get("hook_font_size", 58))
+    sub_size = int(settings.get("subtitle_font_size", 64))
+    hook_size = int(settings.get("hook_font_size", 70))
 
     cmd = build_render_command(
         config.find_binary("ffmpeg") or "ffmpeg",
@@ -332,11 +456,15 @@ def render_clip(
         crop_position=crop_position,
         srt_name=srt_name,
         hook_srt_name=hook_name,
+        ass_name=ass_name,
+        product_image=image_name,
+        layout=layout,
         subtitle_font_size=sub_size,
         hook_font_size=hook_size,
         preset=preset,
         crf=crf,
         progress=True,
+        threads=config.worker_threads(),
     )
 
     total = max(0.1, float(end) - float(start))
@@ -356,15 +484,23 @@ def render_clip(
                 bufsize=1,
             )
             assert proc.stdout is not None
-            for raw_line in proc.stdout:
-                line = raw_line.strip()
-                if line.startswith("out_time_ms=") or line.startswith("out_time_us="):
-                    try:
-                        elapsed = int(line.split("=", 1)[1]) / 1_000_000.0
-                    except ValueError:
-                        continue
-                    if progress_cb:
-                        progress_cb(min(0.99, max(0.0, elapsed / total)))
+            try:
+                for raw_line in proc.stdout:
+                    line = raw_line.strip()
+                    if line.startswith("out_time_ms=") or line.startswith("out_time_us="):
+                        try:
+                            elapsed = int(line.split("=", 1)[1]) / 1_000_000.0
+                        except ValueError:
+                            continue
+                        if progress_cb:
+                            progress_cb(min(0.99, max(0.0, elapsed / total)))
+            except BaseException:
+                # Cancelled mid-render: stop FFmpeg and drop the half file.
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+                output.unlink(missing_ok=True)
+                raise
             proc.wait()
         if proc.returncode != 0:
             tail = ""

@@ -177,6 +177,7 @@ p { margin: .35rem 0; }
 
 /* -------------------------------------------------------------- cards ---- */
 .grid { display: grid; gap: 16px; }
+.grid > * { min-width: 0; }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -334,7 +335,7 @@ td { padding: 11px 12px; border-bottom: 1px solid var(--border-soft); vertical-a
 tr:last-child td { border-bottom: none; }
 tbody tr:hover { background: rgba(255, 255, 255, .022); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-.mono { font-family: var(--mono); font-size: .83rem; }
+.mono { font-family: var(--mono); font-size: .83rem; overflow-wrap: anywhere; }
 .muted { color: var(--text-dim); }
 .faint { color: var(--text-faint); }
 .small { font-size: .8rem; }
@@ -446,9 +447,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 }
 .note strong { color: #fff; }
 
-.kv { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; font-size: .86rem; }
+.kv { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 12px; font-size: .86rem; }
 .kv dt { color: var(--text-faint); }
-.kv dd { margin: 0; color: var(--text); }
+.kv dd { margin: 0; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
 
 .bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 9px; font-size: .83rem; }
 .bar-row .bar-label { width: 170px; color: var(--text-dim); }

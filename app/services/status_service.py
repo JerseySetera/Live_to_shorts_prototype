@@ -6,6 +6,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from app import config
 from app.models import (
     ALLOWED_TRANSITIONS,
     Clip,
@@ -65,17 +66,21 @@ def active_jobs(db: Session, project_id: int, job_types: tuple[str, ...] | None 
 
 
 def compute_status(project: Project, clips: list[Clip], has_active_job: bool = False) -> str:
-    """Pure rule function: where is this project in the pipeline right now?"""
+    """Pure rule function: where is this project in the pipeline right now?
+
+    The Clips Kitty model keeps every clip that clears the quality bar, so the
+    pipeline no longer demands an exact count. Selecting any number of clips
+    moves the project forward; the delivery check enforces at least
+    ``config.MIN_DELIVERY_CLIPS`` approved renders.
+    """
     if not project.source_video_path:
         return ProjectStatus.WAITING_UPLOAD
     if not project.transcripts:
         return ProjectStatus.PROCESSING if has_active_job else ProjectStatus.UPLOADED
 
     chosen = selected_clips(clips)
-    if len(chosen) < 10:
+    if len(chosen) < max(1, config.MIN_DELIVERY_CLIPS):
         return ProjectStatus.PROCESSING if has_active_job else ProjectStatus.NEEDS_CLIP_SELECTION
-    if len(chosen) > 10:  # defensive - selection endpoint prevents this
-        return ProjectStatus.NEEDS_CLIP_SELECTION
 
     if all(c.status == ClipStatus.APPROVED for c in chosen):
         return ProjectStatus.READY_TO_DELIVER

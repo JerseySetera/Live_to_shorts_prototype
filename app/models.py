@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import (
     Boolean,
@@ -114,6 +116,7 @@ class JobStatus:
 class JobType:
     TRANSCRIBE = "transcribe"
     HIGHLIGHTS = "highlights"
+    ANALYZE = "analyze"
     RENDER_CLIP = "render_clip"
     PACKAGE = "package"
 
@@ -153,6 +156,7 @@ class Project(Base):
     product_category: Mapped[str] = mapped_column(String(120), default="Other", nullable=False)
     product_details: Mapped[str] = mapped_column(Text, default="", nullable=False)
     language: Mapped[str] = mapped_column(String(40), default="English", nullable=False)
+    platform: Mapped[str] = mapped_column(String(60), default="TikTok Live", nullable=False)
     package_price: Mapped[float] = mapped_column(Float, default=1888.0, nullable=False)
     status: Mapped[str] = mapped_column(String(40), default=ProjectStatus.DRAFT, nullable=False, index=True)
     source_permission: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -160,6 +164,15 @@ class Project(Base):
     source_video_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
     source_duration: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     deadline: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # --- live-selling analysis ---------------------------------------------
+    # layout_default: crop | blur_pad | split | vertical
+    layout_default: Mapped[str] = mapped_column(String(20), default="crop", nullable=False)
+    target_clip_count: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    chat_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    chat_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    analysis_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    analysis_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    analysis_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -168,6 +181,10 @@ class Project(Base):
     client: Mapped[Client | None] = relationship("Client", back_populates="projects")
     transcripts: Mapped[list["Transcript"]] = relationship(
         "Transcript", back_populates="project", cascade="all, delete-orphan", passive_deletes=True
+    )
+    products: Mapped[list["Product"]] = relationship(
+        "Product", back_populates="project", cascade="all, delete-orphan", passive_deletes=True,
+        order_by="Product.sort_order",
     )
     clips: Mapped[list["Clip"]] = relationship(
         "Clip", back_populates="project", cascade="all, delete-orphan", passive_deletes=True,
@@ -203,14 +220,64 @@ class Transcript(Base):
     project_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    transcript_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    segments_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    # Deferred: a four-hour transcript is several MB of JSON. Status checks
+    # and list pages only need to know a transcript exists, so the big
+    # columns load on first access instead of on every status poll.
+    transcript_text: Mapped[str] = mapped_column(Text, default="", nullable=False, deferred=True)
+    segments_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False, deferred=True)
     srt_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
     # origin: "whisper" | "manual" | "srt" | "demo"  (kept honest in the UI)
     origin: Mapped[str] = mapped_column(String(20), default="manual", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     project: Mapped[Project] = relationship("Project", back_populates="transcripts")
+
+
+# --------------------------------------------------------------- products ----
+
+
+class Product(Base):
+    """One item shown during the livestream.
+
+    The catalog gives the clipper something the transcript alone cannot:
+    which product a moment is about, its real price, and (optionally) a product
+    photo for the split layout. Aliases catch the seller's short names.
+    """
+
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    aliases: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    price_text: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    image_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # Optional appearance window inside the recording (seconds). When set, the
+    # matcher also uses time, which helps when the seller never names the item.
+    start_time: Mapped[float | None] = mapped_column(Float, nullable=True)
+    end_time: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    project: Mapped[Project] = relationship("Project", back_populates="products")
+
+    @property
+    def alias_list(self) -> list[str]:
+        return [part.strip() for part in str(self.aliases or "").split(",") if part.strip()]
+
+    @property
+    def image_url(self) -> str:
+        """Local /media URL for the uploaded product photo, or ''."""
+        if not self.image_path:
+            return ""
+        name = Path(self.image_path).name
+        return f"/media/products/project_{self.project_id}/{name}"
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Product {self.id} {self.name!r}>"
 
 
 # ------------------------------------------------------------------ clips ----
@@ -225,18 +292,32 @@ class Clip(Base):
     )
     start_time: Mapped[float] = mapped_column(Float, nullable=False)
     end_time: Mapped[float] = mapped_column(Float, nullable=False)
-    category: Mapped[str] = mapped_column(String(80), default="Product benefit", nullable=False)
+    category: Mapped[str] = mapped_column(String(80), default="Product demonstration", nullable=False)
     title: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     hook: Mapped[str] = mapped_column(Text, default="", nullable=False)
     caption: Mapped[str] = mapped_column(Text, default="", nullable=False)
     cta: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    hashtags: Mapped[str] = mapped_column(Text, default="", nullable=False)
     transcript_evidence: Mapped[str] = mapped_column(Text, default="", nullable=False)
     explanation: Mapped[str] = mapped_column(Text, default="", nullable=False)
     crop_position: Mapped[str] = mapped_column(String(20), default="center", nullable=False)
+    layout: Mapped[str] = mapped_column(String(20), default="crop", nullable=False)
     subtitle_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default=ClipStatus.CANDIDATE, nullable=False, index=True)
     output_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    # origin: "ollama" | "manual" | "demo"
+    # --- live-selling scoring and metadata ----------------------------------
+    score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False, index=True)
+    score_breakdown_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    signal_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    product_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    product_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    price_text: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    offer_text: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    badge_text: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    chat_evidence: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # origin: "analysis" | "ollama" | "manual" | "demo"
     origin: Mapped[str] = mapped_column(String(20), default="manual", nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_error: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -244,6 +325,7 @@ class Clip(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     project: Mapped[Project] = relationship("Project", back_populates="clips")
+    product: Mapped[Product | None] = relationship("Product")
 
     __table_args__ = (
         Index("ix_clips_project_status", "project_id", "status"),
@@ -253,6 +335,14 @@ class Clip(Base):
     @property
     def duration(self) -> float:
         return max(0.0, round(self.end_time - self.start_time, 3))
+
+    @property
+    def score_breakdown(self) -> dict:
+        try:
+            data = json.loads(self.score_breakdown_json or "{}")
+            return data if isinstance(data, dict) else {}
+        except ValueError:
+            return {}
 
 
 # -------------------------------------------------------- processing jobs ---
@@ -277,6 +367,8 @@ class ProcessingJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Last time the running job reported progress (stall detection).
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     project: Mapped[Project] = relationship("Project", back_populates="jobs")
     clip: Mapped[Clip | None] = relationship("Clip")

@@ -6,21 +6,82 @@
 
     <div class="card section">
       <div class="card-head">
-        <h2>Export settings</h2>
+        <h2>Clip detection</h2>
         <span class="pill pill-info">{{ export_size[0] }}×{{ export_size[1] }}</span>
       </div>
       <form method="post" action="/settings">
+        <div class="field-row">
+          <div class="field">
+            <label>Quality bar (0–100)</label>
+            <input type="number" name="quality_bar" min="0" max="100" value="{{ settings.quality_bar }}">
+            <div class="field-hint">Only moments at or above this score become clips. Every moment above the bar is kept.</div>
+          </div>
+          <div class="field">
+            <label>Target clip count</label>
+            <input type="number" name="clip_target_count" min="1" max="40" value="{{ settings.clip_target_count }}">
+            <div class="field-hint">A goal for the delivery set, not a hard cap. At least 1 approved clip is required.</div>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label>Minimum clip length (seconds)</label>
+            <input type="number" name="clip_min_seconds" min="5" max="600" value="{{ settings.clip_min_seconds }}">
+          </div>
+          <div class="field">
+            <label>Maximum clip length (seconds)</label>
+            <input type="number" name="clip_max_seconds" min="8" max="900" value="{{ settings.clip_max_seconds }}">
+          </div>
+          <div class="field">
+            <label>Target clip length (seconds)</label>
+            <input type="number" name="clip_target_seconds" min="5" max="900" value="{{ settings.clip_target_seconds }}">
+          </div>
+        </div>
+
         <div class="field">
-          <label>Render mode</label>
-          <select name="export_mode">
-            <option value="standard" {% if settings.export_mode == 'standard' %}selected{% endif %}>
-              Standard — 1080×1920 (final delivery)
-            </option>
-            <option value="preview" {% if settings.export_mode == 'preview' %}selected{% endif %}>
-              Preview — 540×960 (faster local drafts)
-            </option>
-          </select>
-          <div class="field-hint">Both modes are 9:16, 30 fps, H.264 + AAC MP4. Preview mode is for quick local checks.</div>
+          <label>Max candidates per analysis</label>
+          <input type="number" name="max_candidates" min="1" max="200" value="{{ settings.max_candidates }}">
+        </div>
+
+        <label class="check">
+          <input type="checkbox" name="analysis_audio" {% if settings.analysis_audio %}checked{% endif %}>
+          <span><strong>Audio energy</strong> — laughter, shouts, price announcements, fast talking</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="analysis_visual" {% if settings.analysis_visual %}checked{% endif %}>
+          <span><strong>Visual change</strong> — scene cuts, product held up, demo close-ups</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="analysis_chat" {% if settings.analysis_chat %}checked{% endif %}>
+          <span><strong>Chat replay</strong> — questions, "sold out?", size requests, emoji bursts (when a chat file is imported)</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="llm_copy_enabled" {% if settings.llm_copy_enabled %}checked{% endif %}>
+          <span><strong>Polish copy with local Ollama</strong> when available (timestamps never change)</span>
+        </label>
+
+        <hr style="border:none; border-top:1px solid var(--border); margin:18px 0">
+
+        <div class="field-row">
+          <div class="field">
+            <label>Render mode</label>
+            <select name="export_mode">
+              <option value="standard" {% if settings.export_mode == 'standard' %}selected{% endif %}>
+                Standard — 1080×1920 (final delivery)
+              </option>
+              <option value="preview" {% if settings.export_mode == 'preview' %}selected{% endif %}>
+                Preview — 540×960 (faster local drafts)
+              </option>
+            </select>
+            <div class="field-hint">Both modes are 9:16, 30 fps, H.264 + AAC MP4.</div>
+          </div>
+          <div class="field">
+            <label>Default framing layout</label>
+            <select name="default_layout">
+              {% for l in layouts %}<option value="{{ l }}" {% if settings.default_layout == l %}selected{% endif %}>{{ l }}</option>{% endfor %}
+            </select>
+            <div class="field-hint">crop · blur_pad · split (seller + product card) · vertical</div>
+          </div>
         </div>
 
         <div class="field-row">
@@ -56,7 +117,7 @@
         </div>
 
         <div class="field">
-          <label>Local Ollama model (used for highlight suggestions)</label>
+          <label>Local Ollama model (optional copy polish)</label>
           <input type="text" name="ollama_model" value="{{ settings.ollama_model }}"
                  placeholder="llama3.2" list="ollama-models">
           <datalist id="ollama-models">
@@ -65,26 +126,44 @@
           <div class="field-hint">Endpoint: <span class="mono">{{ settings.ollama_url }}</span> (local only)</div>
         </div>
 
+        <hr style="border:none; border-top:1px solid var(--border); margin:18px 0">
+
         <label class="check">
           <input type="checkbox" name="burn_subtitles" {% if settings.burn_subtitles %}checked{% endif %}>
-          <span><strong>Burn subtitles</strong> into rendered clips (from the transcript)</span>
+          <span><strong>Burn subtitles</strong> into rendered clips (word-synced when word timestamps exist)</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="whisper_word_timestamps" {% if settings.whisper_word_timestamps %}checked{% endif %}>
+          <span><strong>Word timestamps</strong> — enables karaoke-style word highlighting</span>
         </label>
         <label class="check">
           <input type="checkbox" name="add_hook_overlay" {% if settings.add_hook_overlay %}checked{% endif %}>
-          <span><strong>Overlay the hook / CTA text</strong> at the top of each rendered clip</span>
+          <span><strong>Hook / CTA overlay</strong> at the top of each rendered clip</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="price_badge_enabled" {% if settings.price_badge_enabled %}checked{% endif %}>
+          <span><strong>Price badge</strong> — show the clip's price text as a burned-in badge</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="cta_banner_enabled" {% if settings.cta_banner_enabled %}checked{% endif %}>
+          <span><strong>CTA banner</strong> — show the clip's call to action near the bottom</span>
         </label>
 
         <div class="field-row" style="margin-top:14px">
           <div class="field">
             <label>Subtitle caption font size</label>
             <input type="number" name="subtitle_font_size" min="24" max="120" value="{{ settings.subtitle_font_size or 54 }}">
-            <div class="field-hint">Size of burned-in speech subtitles at bottom.</div>
           </div>
           <div class="field">
             <label>Hook / CTA font size</label>
             <input type="number" name="hook_font_size" min="24" max="120" value="{{ settings.hook_font_size or 58 }}">
-            <div class="field-hint">Size of top hook / opening CTA text.</div>
           </div>
+        </div>
+
+        <div class="field">
+          <label>Watermark text (optional)</label>
+          <input type="text" name="watermark_text" maxlength="60" value="{{ settings.watermark_text }}" placeholder="e.g. @yourbrand">
+          <div class="field-hint">Burned into a corner of every rendered clip. Leave empty for none.</div>
         </div>
 
         <button class="btn btn-primary" type="submit">Save settings</button>
@@ -97,11 +176,13 @@
         <dt>Data directory</dt><dd class="mono tiny">{{ data_dir }}</dd>
         <dt>Database</dt><dd class="mono tiny">{{ database_file }}</dd>
         <dt>Uploads</dt><dd class="mono tiny">data/uploads/</dd>
+        <dt>Product photos</dt><dd class="mono tiny">data/products/</dd>
+        <dt>Chat replay</dt><dd class="mono tiny">data/chat/</dd>
+        <dt>Analysis JSON</dt><dd class="mono tiny">data/analysis/</dd>
         <dt>Thumbnails</dt><dd class="mono tiny">data/thumbnails/</dd>
         <dt>Transcripts</dt><dd class="mono tiny">data/transcripts/</dd>
         <dt>Rendered clips</dt><dd class="mono tiny">data/clips/</dd>
         <dt>Exports (ZIP)</dt><dd class="mono tiny">data/exports/</dd>
-        <dt>Temp</dt><dd class="mono tiny">data/temp/</dd>
       </dl>
       <div class="note" style="margin-top:12px">
         Nothing is uploaded anywhere: the app binds to <span class="mono">127.0.0.1</span> only and there is
@@ -129,9 +210,23 @@
         <dt>Application</dt><dd class="mono tiny">v{{ app_version }}</dd>
       </dl>
       <div class="note note-warn" style="margin-top:12px">
-        <strong>Manual fallbacks:</strong> without Whisper you can paste a transcript or import an SRT.
-        Without Ollama you can add candidate clips by hand. FFmpeg is the only hard requirement
-        (upload validation and video rendering).
+        <strong>Graceful fallbacks:</strong> detection needs only a transcript. Without Whisper you can paste a
+        transcript or import an SRT. Without Ollama the deterministic copy is used. FFmpeg is the only hard
+        requirement for upload validation and video rendering.
+      </div>
+    </div>
+
+    <div class="card section">
+      <div class="card-head"><h2>How detection scores a moment</h2></div>
+      <ol class="small muted" style="padding-left:18px; line-height:1.9; margin:0">
+        <li><strong>Transcript cues</strong> — price drops, bundles, scarcity, objections, try-ons, CTAs.</li>
+        <li><strong>Audio energy</strong> — excitement and volume around the sentence.</li>
+        <li><strong>Visual change</strong> — scene cuts and product close-ups.</li>
+        <li><strong>Chat replay</strong> — buyer intent and emoji bursts.</li>
+        <li><strong>Product catalog</strong> — a named product, real price and offer.</li>
+      </ol>
+      <div class="field-hint" style="margin-top:8px">
+        Scores are deterministic and fully local. Ollama only rewrites copy for the best few.
       </div>
     </div>
 

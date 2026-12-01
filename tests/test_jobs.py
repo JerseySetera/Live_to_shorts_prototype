@@ -111,6 +111,34 @@ def test_highlights_job_fails_without_transcript(fresh_db, project):
     assert "Transcribe" in job.error_message
 
 
+def test_analyze_job_creates_live_selling_candidates(fresh_db, project, transcript):
+    job = _job(
+        fresh_db, project, "analyze",
+        payload={"quality_bar": 0, "use_llm": False, "max_candidates": 4},
+    )
+    job_service.run_job(job.id)
+
+    fresh_db.refresh(job)
+    fresh_db.refresh(project)
+    assert job.status == JobStatus.COMPLETED, job.error_message
+    assert job.progress == 1.0
+    clips = fresh_db.query(Clip).filter(Clip.origin == "analysis").all()
+    assert clips
+    assert all(clip.status == ClipStatus.CANDIDATE for clip in clips)
+    assert json.loads(project.analysis_json)["candidate_count"] == len(clips)
+
+
+def test_legacy_highlights_job_uses_the_same_analysis(fresh_db, project, transcript):
+    job = _job(
+        fresh_db, project, "highlights",
+        payload={"quality_bar": 0, "use_llm": False, "max_candidates": 3},
+    )
+    job_service.run_job(job.id)
+    fresh_db.refresh(job)
+    assert job.status == JobStatus.COMPLETED, job.error_message
+    assert fresh_db.query(Clip).filter(Clip.origin == "analysis").count() >= 1
+
+
 def test_unknown_job_type_fails_cleanly(fresh_db, project):
     job = ProcessingJob(project_id=project.id, job_type="does-not-exist")
     fresh_db.add(job)

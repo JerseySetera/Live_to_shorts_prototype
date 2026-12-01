@@ -13,7 +13,6 @@ from app.database import get_db
 from app.deps import get_project_or_404, redirect_with, render, status_class
 from app.models import Clip, JobStatus, ProcessingJob, Project, Transcript
 from app.services import (
-    highlight_service,
     job_service,
     status_service,
     subtitle_service,
@@ -125,26 +124,39 @@ def delete_transcript(request: Request, project_id: int, db: Session = Depends(g
     return redirect_with(f"/projects/{project_id}", msg="Transcript removed.")
 
 
-# ---------------------------------------------------------------- highlights -
+# ---------------------------------------------------------------- analysis --
+# The live-selling auto-clipper. It needs only a transcript: audio/visual
+# signals, chat replay and the product catalog are all optional and degrade
+# gracefully. Ollama is an optional copy polish, never a requirement.
 
 
-@router.post("/projects/{project_id}/highlights")
-def start_highlights(request: Request, project_id: int, db: Session = Depends(get_db)):
+@router.post("/projects/{project_id}/analyze")
+async def start_analysis(request: Request, project_id: int, db: Session = Depends(get_db)):
     project = get_project_or_404(db, project_id)
     if project.transcript is None:
         return redirect_with(f"/projects/{project_id}", err="Transcribe or paste the transcript first.")
-    avail = highlight_service.available()
-    if not avail.get("available"):
-        return redirect_with(
-            f"/projects/{project_id}",
-            err=avail.get("message") + " Add candidate clips manually instead.",
-        )
-    job = job_service.enqueue(db, project.id, "highlights")
+
+    form = await request.form()
+    payload: dict = {"use_llm": str(form.get("use_llm", "1") or "1") in ("1", "on", "true", "yes")}
+    quality = str(form.get("quality_bar", "") or "").strip()
+    if quality.isdigit():
+        payload["quality_bar"] = max(0, min(100, int(quality)))
+    max_candidates = str(form.get("max_candidates", "") or "").strip()
+    if max_candidates.isdigit():
+        payload["max_candidates"] = max(1, min(200, int(max_candidates)))
+
+    job = job_service.enqueue(db, project.id, "analyze", payload=payload)
     return redirect_with(
-        f"/projects/{project_id}",
-        msg=f"Highlight suggestion job #{job.id} queued using local model "
-        f"'{config.load_settings().get('ollama_model')}'.",
+        f"/projects/{project_id}/clips",
+        msg=f"Analysis job #{job.id} queued. It scores the transcript, room signals, "
+        "chat replay and product catalog, then keeps every moment above the quality bar.",
     )
+
+
+# Kept as a compatibility alias: older links used /highlights.
+@router.post("/projects/{project_id}/highlights")
+async def start_highlights(request: Request, project_id: int, db: Session = Depends(get_db)):
+    return await start_analysis(request, project_id, db)
 
 
 @router.post("/projects/{project_id}/highlights/discard")
@@ -217,7 +229,13 @@ def cancel_job(request: Request, job_id: int, db: Session = Depends(get_db)):
     job = db.get(ProcessingJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    was_running = job.status == JobStatus.RUNNING
     job_service.cancel(db, job)
+    if was_running:
+        return redirect_with(
+            f"/projects/{job.project_id}",
+            msg=f"Stopping job #{job.id} - it ends within a few seconds.",
+        )
     return redirect_with(f"/projects/{job.project_id}", msg=f"Job #{job.id} cancelled.")
 
 
@@ -229,6 +247,9 @@ def api_health():
         "ffmpeg": config.ffmpeg_info(),
         "whisper": config.whisper_available(),
         "ollama": config.ollama_check(),
+        "memory": config.memory_info(),
+        "disk_free_gb": round(config.disk_free_bytes() / 1024 ** 3, 1),
+        "hardware_decode": config.hw_decode_accel() or "off",
         "data_dir": str(config.DATA_DIR),
         "settings": {k: v for k, v in config.load_settings().items() if "key" not in k and "token" not in k},
     }
@@ -246,7 +267,8 @@ _JOB_BADGE = {
 
 _JOB_LABEL = {
     "transcribe": "Transcribing audio (Whisper)",
-    "highlights": "Suggesting highlights (Ollama)",
+    "highlights": "Analysing live-selling moments",
+    "analyze": "Analysing live-selling moments",
     "render_clip": "Rendering vertical clip",
     "package": "Building delivery ZIP",
 }
@@ -285,6 +307,12 @@ def _jobs_fragment(db: Session, project_id: int | None) -> str:
             action = (
                 f'<form method="post" action="/jobs/{job.id}/cancel" style="display:inline">'
                 f'<button class="btn btn-sm btn-ghost">Cancel</button></form>'
+            )
+        elif job.status == "RUNNING":
+            action = (
+                f'<form method="post" action="/jobs/{job.id}/cancel" style="display:inline" '
+                f'data-confirm="Stop this running job? Work done so far in this step is discarded.">'
+                f'<button class="btn btn-sm btn-ghost">Stop</button></form>'
             )
         error = ""
         if job.error_message:
@@ -340,8 +368,8 @@ def partial_status(project_id: int, db: Session = Depends(get_db)):
     approved = [c for c in chosen if c.status == "APPROVED"]
     html = f"""
     <span class="pill {status_class(project.status)}">{project.status.replace('_', ' ')}</span>
-    <span class="pill pill-info">{len(chosen)}/10 selected</span>
-    <span class="pill pill-ok">{len(approved)}/10 approved</span>
+    <span class="pill pill-info">{len(chosen)} selected</span>
+    <span class="pill pill-ok">{len(approved)} approved</span>
     """
     return HTMLResponse(html)
 
@@ -378,6 +406,14 @@ def api_project_clips(project_id: int, db: Session = Depends(get_db)):
             "subtitle_enabled": c.subtitle_enabled,
             "origin": c.origin,
             "output_path": c.output_path,
+            "score": c.score,
+            "layout": c.layout,
+            "product_name": c.product_name,
+            "price_text": c.price_text,
+            "offer_text": c.offer_text,
+            "badge_text": c.badge_text,
+            "hashtags": c.hashtags,
+            "chat_evidence": c.chat_evidence,
         }
         for c in sorted(project.clips, key=lambda c: (c.sort_order, c.start_time))
     ]

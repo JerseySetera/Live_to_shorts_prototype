@@ -40,7 +40,7 @@ def test_add_candidate_valid(client, fresh_db, project):
 
 @pytest.mark.parametrize("start,end,expected", [
     (0, 10, "Minimum"),        # too short
-    (0, 60, "Maximum"),        # too long
+    (0, 61, "Maximum"),        # too long
     (200, 230, "past the end"),  # outside the recording
     (50, 40, "after the start"),
 ])
@@ -65,53 +65,40 @@ def _fill_selection(client, fresh_db, project, count=MAX):
         _post_clip(client, project, i * 10, i * 10 + 20, title=f"Clip {i}")
 
 
-def test_select_exactly_ten(client, fresh_db, project, transcript):
+def test_select_many_clips_has_no_cap(client, fresh_db, project, transcript):
     _fill_selection(client, fresh_db, project, 12)
     clips = fresh_db.query(Clip).all()
     assert len(clips) == 12
 
-    for clip in clips[:10]:
+    for clip in clips:
         resp = client.post(f"/clips/{clip.id}/action", data={"action": "select"},
                            follow_redirects=False)
         assert resp.status_code == 303
 
     fresh_db.expire_all()  # selections happened in another session
     assert status_service.compute_status(project, list(project.clips)) == ProjectStatus.RENDERING
-    assert len(status_service.selected_clips(list(project.clips))) == 10
-
-    # the 11th selection is refused
-    resp = client.post(f"/clips/{clips[10].id}/action", data={"action": "select"},
-                       follow_redirects=False)
-    assert "Deselect+one+first" in resp.headers["location"]
-    fresh_db.expire_all()
-    assert len(status_service.selected_clips(list(project.clips))) == 10
+    assert len(status_service.selected_clips(list(project.clips))) == 12
 
 
-def test_deselect_frees_a_slot(client, fresh_db, project, transcript):
-    _fill_selection(client, fresh_db, project, 11)
+def test_deselect_removes_from_delivery_set(client, fresh_db, project, transcript):
+    _fill_selection(client, fresh_db, project, 3)
     clips = fresh_db.query(Clip).all()
-    for clip in clips[:10]:
+    for clip in clips:
         client.post(f"/clips/{clip.id}/action", data={"action": "select"}, follow_redirects=False)
 
-    resp = client.post(f"/clips/{clips[10].id}/action", data={"action": "select"},
-                       follow_redirects=False)
-    assert "Deselect+one+first" in resp.headers["location"]
-
     client.post(f"/clips/{clips[0].id}/action", data={"action": "deselect"}, follow_redirects=False)
-    resp = client.post(f"/clips/{clips[10].id}/action", data={"action": "select"},
-                       follow_redirects=False)
-    assert "Deselect+one+first" not in resp.headers["location"]
     fresh_db.expire_all()
-    assert len(status_service.selected_clips(list(project.clips))) == 10
+    assert len(status_service.selected_clips(list(project.clips))) == 2
+    assert clips[0].status == ClipStatus.CANDIDATE
 
 
-def test_auto_select(client, fresh_db, project, transcript):
+def test_auto_select_all_candidates(client, fresh_db, project, transcript):
     for i in range(12):
         _post_clip(client, project, i * 14, i * 14 + 16, title=f"C{i}")
     resp = client.post(f"/projects/{project.id}/clips/auto-select", follow_redirects=False)
     assert resp.status_code == 303
     fresh_db.refresh(project)
-    assert len(status_service.selected_clips(list(project.clips))) == 10
+    assert len(status_service.selected_clips(list(project.clips))) == 12
 
 
 def test_reject_removes_from_delivery_set(client, fresh_db, project, transcript):
@@ -126,7 +113,7 @@ def test_reject_removes_from_delivery_set(client, fresh_db, project, transcript)
     fresh_db.expire_all()
     assert clips[0].status == ClipStatus.REJECTED
     assert len(status_service.selected_clips(list(project.clips))) == 9
-    assert status_service.compute_status(project, list(project.clips)) == ProjectStatus.NEEDS_CLIP_SELECTION
+    assert status_service.compute_status(project, list(project.clips)) == ProjectStatus.RENDERING
 
 
 # -------------------------------------------------------------- approval ----
@@ -214,10 +201,10 @@ def test_delete_clip(client, fresh_db, project, transcript):
     assert fresh_db.query(Clip).count() == 0
 
 
-def test_render_requires_exactly_ten(client, fresh_db, project, transcript):
-    _fill_selection(client, fresh_db, project, 3)
+def test_render_requires_at_least_one_selected(client, fresh_db, project, transcript):
+    _post_clip(client, project, 0, 30)
     resp = client.post(f"/projects/{project.id}/clips/render", follow_redirects=False)
-    assert "Select+exactly+10" in resp.headers["location"]
+    assert "Select+at+least+1" in resp.headers["location"]
 
 
 def test_selection_count_validation_is_pure():

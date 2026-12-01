@@ -57,17 +57,25 @@ def test_unique_path_never_overwrites(tmp_path):
 
 
 def test_has_allowed_extension_uses_config():
-    assert config.CLIP_MIN_DURATION == 15
-    assert config.CLIP_MAX_DURATION == 45
-    assert config.MAX_SOURCE_DURATION_SECONDS == 3600
+    assert config.CLIP_MIN_DURATION == 12
+    assert config.CLIP_MAX_DURATION == 60
+    assert config.MAX_SOURCE_DURATION_SECONDS == 4 * 60 * 60
+    assert config.MIN_DELIVERY_CLIPS == 1
+
+
+def test_live_selling_categories():
+    assert "Price drop" in config.CLIP_CATEGORIES
+    assert "Bundle deal" in config.CLIP_CATEGORIES
+    assert "Objection handling" in config.CLIP_CATEGORIES
+    assert config.CLIP_CATEGORIES[0] == "Product demonstration"
 
 
 # ----------------------------------------------------------- duration -------
 
 def test_duration_limit():
-    validate_source_duration(60 * 60)  # exactly 60 minutes is fine
-    with pytest.raises(VideoError, match="maximum of 60 minutes"):
-        validate_source_duration(61 * 60)
+    validate_source_duration(4 * 60 * 60)  # exactly 4 hours is fine
+    with pytest.raises(VideoError, match="maximum of 240 minutes"):
+        validate_source_duration(4 * 60 * 60 + 5)
     with pytest.raises(VideoError, match="duration"):
         validate_source_duration(0)
 
@@ -92,8 +100,8 @@ def test_clip_range_valid():
 
 
 @pytest.mark.parametrize("start,end,source,match", [
-    (0, 14, 180, "Minimum"),
-    (0, 46, 180, "Maximum"),
+    (0, 11, 180, "Minimum"),
+    (0, 61, 180, "Maximum"),
     (100, 90, 180, "after the start"),
     (0, 1000, 180, "past the end"),
     (-5, 20, 180, "negative"),

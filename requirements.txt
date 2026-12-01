@@ -6,6 +6,9 @@ Jinja2>=3.1
 python-multipart>=0.0.9
 python-dotenv>=1.0
 Pillow>=10.0
+numpy>=1.26
+# RAM/disk checks, and stopping FFmpeg when a running job is stopped
+psutil>=5.9
 
 # --- Optional: local speech to text (manual fallback exists) ---
 # faster-whisper>=1.0

@@ -5,7 +5,8 @@
 
 <div class="toolbar">
   <div class="note" style="flex:1">
-    Pick a project to open its clip editor. A project qualifies once it has a recording and a transcript.
+    Pick a project to open its clip editor. Analyse the transcript, review the scored moments, then render and approve.
+    Every clip above the quality bar can ship; at least one approved clip is required.
   </div>
   <a class="btn btn-primary" href="/projects/new">+ New project</a>
 </div>
@@ -32,7 +33,7 @@
       </div>
       <div class="stat card-tight" style="padding:8px">
         <div class="stat-label" style="font-size:.65rem">Sel</div>
-        <div class="stat-value" style="font-size:1.05rem">{{ item.selected }}/10</div>
+        <div class="stat-value" style="font-size:1.05rem">{{ item.selected }}/{{ p.target_clip_count or 10 }}</div>
       </div>
       <div class="stat card-tight" style="padding:8px">
         <div class="stat-label" style="font-size:.65rem">Render</div>
@@ -40,7 +41,7 @@
       </div>
       <div class="stat card-tight" style="padding:8px">
         <div class="stat-label" style="font-size:.65rem">Appr</div>
-        <div class="stat-value" style="font-size:1.05rem">{{ item.approved }}/10</div>
+        <div class="stat-value" style="font-size:1.05rem">{{ item.approved }}/{{ p.target_clip_count or 10 }}</div>
       </div>
     </div>
 

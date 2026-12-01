@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -19,12 +19,13 @@ from app.models import (
     Delivery,
     JobStatus,
     ProcessingJob,
+    Product,
     Project,
     ProjectStatus,
     Transcript,
 )
 from app.schemas import ProjectIn, StatusChange, allowed_next_statuses
-from app.services import file_service, status_service
+from app.services import analysis_service, chat_service, file_service, status_service
 
 router = APIRouter()
 
@@ -50,6 +51,8 @@ def _read_project_form(form) -> dict:
         "product_category": str(form.get("product_category", "Other") or "Other").strip(),
         "product_details": str(form.get("product_details", "") or "").strip(),
         "language": str(form.get("language", "English") or "English").strip(),
+        "platform": str(form.get("platform", "TikTok Live") or "TikTok Live").strip(),
+        "layout_default": str(form.get("layout_default", "crop") or "crop").strip().lower(),
         "deadline": _parse_deadline(str(form.get("deadline", "") or "")),
         "source_permission": form.get("source_permission") in ("on", "true", "1", "yes"),
         "music_rights_confirmed": form.get("music_rights_confirmed") in ("on", "true", "1", "yes"),
@@ -58,10 +61,17 @@ def _read_project_form(form) -> dict:
         data["package_price"] = float(str(form.get("package_price", "1888") or "1888").replace(",", ""))
     except ValueError:
         data["package_price"] = config.DEFAULT_PACKAGE_PRICE
+    raw_target = str(form.get("target_clip_count", "") or "").strip()
+    if raw_target.isdigit():
+        data["target_clip_count"] = max(1, min(50, int(raw_target)))
     if data["language"] not in config.LANGUAGES:
         data["language"] = "Other"
     if data["product_category"] not in config.PRODUCT_CATEGORIES:
         data["product_category"] = "Other"
+    if data["platform"] not in config.PLATFORMS:
+        data["platform"] = "Other"
+    if data["layout_default"] not in config.CLIP_LAYOUTS:
+        data["layout_default"] = "crop"
     return data
 
 
@@ -190,6 +200,8 @@ def project_detail(request: Request, project_id: int, db: Session = Depends(get_
     clients = db.query(Client).order_by(Client.name.asc()).all()
     thumb = config.THUMBNAILS_DIR / f"project_{project.id}.jpg"
     transcript = project.transcript
+    analysis = analysis_service.summary(project)
+    scores = [c.score for c in project.clips if c.score]
 
     return render(
         request,
@@ -202,6 +214,13 @@ def project_detail(request: Request, project_id: int, db: Session = Depends(get_
             "clients": clients,
             "categories": config.PRODUCT_CATEGORIES,
             "languages": config.LANGUAGES,
+            "platforms": config.PLATFORMS,
+            "layouts": config.CLIP_LAYOUTS,
+            "products": sorted(project.products, key=lambda p: p.sort_order),
+            "analysis": analysis,
+            "min_delivery": config.MIN_DELIVERY_CLIPS,
+            "target_count": project.target_clip_count or config.CLIP_TARGET_COUNT,
+            "avg_score": round(sum(scores) / len(scores), 1) if scores else 0.0,
             "thumb_exists": thumb.exists(),
             "transcript": transcript,
             "transcript_preview": (transcript.transcript_text[:1500] + "...")
@@ -287,6 +306,9 @@ async def delete_project(request: Request, project_id: int, db: Session = Depend
     file_service.delete_path(config.UPLOADS_DIR / f"project_{project_id}")
     file_service.delete_path(config.THUMBNAILS_DIR / f"project_{project_id}.jpg")
     file_service.delete_path(config.TRANSCRIPTS_DIR / f"project_{project_id}.srt")
+    file_service.delete_path(config.CHAT_DIR / f"project_{project_id}")
+    file_service.delete_path(config.PRODUCTS_DIR / f"project_{project_id}")
+    file_service.delete_path(config.ANALYSIS_DIR / f"project_{project_id}.json")
     for clip in list(project.clips):
         file_service.delete_path(config.CLIPS_DIR / f"clip_{clip.id}")
     for delivery in list(project.deliveries):
@@ -295,6 +317,165 @@ async def delete_project(request: Request, project_id: int, db: Session = Depend
     db.delete(project)
     db.commit()
     return redirect_with("/projects", msg=f"Project '{name}' and its local files were deleted.")
+
+
+# ------------------------------------------------------- product catalog ----
+# The catalog gives the detector the real product name, price and offer, and
+# (optional) a photo for the split layout. Everything stays under data/products.
+
+
+def _product_fields(form) -> dict:
+    def number(value):
+        raw = str(value or "").strip()
+        try:
+            return max(0.0, float(raw)) if raw else None
+        except ValueError:
+            return None
+
+    return {
+        "name": str(form.get("name", "") or "").strip()[:160],
+        "aliases": str(form.get("aliases", "") or "").strip()[:400],
+        "price_text": str(form.get("price_text", "") or "").strip()[:80],
+        "notes": str(form.get("notes", "") or "").strip()[:1000],
+        "start_time": number(form.get("start_time")),
+        "end_time": number(form.get("end_time")),
+    }
+
+
+async def _save_product_image(project: Project, product: Product, upload) -> None:
+    if upload is None or not getattr(upload, "filename", ""):
+        return
+    name = file_service.safe_filename(upload.filename or "product.png")
+    if not file_service.has_allowed_extension(name, config.ALLOWED_IMAGE_EXTENSIONS):
+        return
+    folder = config.PRODUCTS_DIR / f"project_{project.id}"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = file_service.unique_path(folder, f"product_{product.id}_{name}")
+    temp = config.TEMP_DIR / f"product_{project.id}_{product.id}_{name}"
+    try:
+        await file_service.save_upload(upload, temp)
+        if temp.exists() and temp.stat().st_size:
+            if dest.exists():
+                dest.unlink()
+            temp.replace(dest)
+            if product.image_path and Path(product.image_path) != dest:
+                file_service.delete_path(product.image_path)
+            product.image_path = str(dest)
+    finally:
+        await upload.close()
+        file_service.delete_path(temp)
+
+
+@router.post("/projects/{project_id}/products")
+async def add_product(request: Request, project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    form = await request.form()
+    fields = _product_fields(form)
+    if not fields["name"]:
+        return redirect_with(f"/projects/{project_id}#products", err="Product name is required.")
+    product = Product(project_id=project.id, sort_order=len(project.products) + 1, **fields)
+    db.add(product)
+    db.commit()
+    db.refresh(product)
+    upload: UploadFile | None = form.get("image_file")  # type: ignore[assignment]
+    await _save_product_image(project, product, upload)
+    db.add(product)
+    db.commit()
+    return redirect_with(
+        f"/projects/{project_id}#products", msg=f"Product added: {product.name}."
+    )
+
+
+@router.post("/projects/{project_id}/products/{product_id}/update")
+async def update_product(request: Request, project_id: int, product_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    product = db.get(Product, product_id)
+    if product is None or product.project_id != project.id:
+        return redirect_with(f"/projects/{project_id}#products", err="Product not found.")
+    form = await request.form()
+    for key, value in _product_fields(form).items():
+        setattr(product, key, value)
+    db.add(product)
+    db.commit()
+    upload: UploadFile | None = form.get("image_file")  # type: ignore[assignment]
+    await _save_product_image(project, product, upload)
+    db.add(product)
+    db.commit()
+    return redirect_with(
+        f"/projects/{project_id}#products", msg=f"Product updated: {product.name}."
+    )
+
+
+@router.post("/projects/{project_id}/products/{product_id}/delete")
+def delete_product(request: Request, project_id: int, product_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    product = db.get(Product, product_id)
+    if product is None or product.project_id != project.id:
+        return redirect_with(f"/projects/{project_id}#products", err="Product not found.")
+    file_service.delete_path(product.image_path)
+    db.delete(product)
+    db.commit()
+    return redirect_with(f"/projects/{project_id}#products", msg="Product removed.")
+
+
+# ------------------------------------------------------------- chat replay --
+
+
+@router.post("/projects/{project_id}/chat")
+async def upload_chat(request: Request, project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    form = await request.form()
+    upload: UploadFile | None = form.get("chat_file")  # type: ignore[assignment]
+    if upload is None or not getattr(upload, "filename", ""):
+        return redirect_with(f"/projects/{project_id}#chat", err="Choose a chat export first.")
+    name = file_service.safe_filename(upload.filename or "chat.csv")
+    if not file_service.has_allowed_extension(name, config.ALLOWED_CHAT_EXTENSIONS):
+        return redirect_with(
+            f"/projects/{project_id}#chat",
+            err="Chat replay must be .csv, .txt, .json or .jsonl.",
+        )
+    folder = config.CHAT_DIR / f"project_{project.id}"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = file_service.unique_path(folder, name)
+    try:
+        await file_service.save_upload(upload, dest)
+    finally:
+        await upload.close()
+    try:
+        content = dest.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        content = ""
+    messages = chat_service.parse_chat(
+        content, filename=dest.name, duration=float(project.source_duration or 0.0)
+    )
+    if not messages:
+        file_service.delete_path(dest)
+        return redirect_with(
+            f"/projects/{project_id}#chat",
+            err="No chat messages could be read from that file.",
+        )
+    if project.chat_path and Path(project.chat_path) != dest:
+        file_service.delete_path(project.chat_path)
+    project.chat_path = str(dest)
+    project.chat_count = len(messages)
+    project.updated_at = datetime.utcnow()
+    db.add(project)
+    db.commit()
+    return redirect_with(
+        f"/projects/{project_id}#chat", msg=f"Chat replay imported: {len(messages)} messages."
+    )
+
+
+@router.post("/projects/{project_id}/chat/delete")
+def delete_chat(request: Request, project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    file_service.delete_path(project.chat_path)
+    project.chat_path = ""
+    project.chat_count = 0
+    project.updated_at = datetime.utcnow()
+    db.add(project)
+    db.commit()
+    return redirect_with(f"/projects/{project_id}#chat", msg="Chat replay removed.")
 
 
 # ----------------------------------------------------------------- API ------
@@ -309,8 +490,12 @@ def api_projects(db: Session = Depends(get_db)):
             "status": p.status,
             "client": p.client.name if p.client else None,
             "language": p.language,
+            "platform": p.platform,
+            "layout": p.layout_default,
+            "target_clip_count": p.target_clip_count,
             "package_price": p.package_price,
             "source_duration": p.source_duration,
+            "chat_count": p.chat_count,
             "created_at": p.created_at.isoformat(),
         }
         for p in rows

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LIVE-to-Shorts - local launcher.
+"""Live Clip Studio (LIVE-to-Shorts) - local launcher.
 
 Usage:
     python run.py                       start the app on http://127.0.0.1:8000
@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="LIVE-to-Shorts local prototype")
+    parser = argparse.ArgumentParser(description="Live Clip Studio - local live-selling clipper")
     parser.add_argument("--host", default=os.getenv("LTS_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("LTS_PORT", "8000")))
     parser.add_argument("--no-browser", action="store_true", help="Do not open the web browser")
@@ -54,6 +54,7 @@ def startup_checks() -> int:
     print(f"  faster-whisper : {'installed' if whisper['available'] else 'not installed (manual transcript fallback)'}")
     print(f"  Ollama         : {ollama['message']}")
     print("  " + "-" * 60)
+    print("  Detection      : local transcript + audio/visual + chat + product catalog")
     print("  Open in browser: http://127.0.0.1:8000  (localhost only)")
     print()
 

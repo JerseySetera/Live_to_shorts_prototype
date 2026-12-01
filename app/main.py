@@ -47,6 +47,14 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
+    # Half-finished uploads from a crash or a closed tab: no upload can be in
+    # flight while the server is starting, so they are safe to remove.
+    for leftover in config.UPLOADS_DIR.glob("*/.incoming_*.partial"):
+        try:
+            leftover.unlink()
+        except OSError:
+            pass
+
     ffmpeg = config.ffmpeg_info()
     whisper = config.whisper_available()
     ollama = config.ollama_check()

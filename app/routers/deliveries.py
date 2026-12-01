@@ -54,7 +54,7 @@ def deliveries_page(request: Request, db: Session = Depends(get_db)):
                 "approved": len(approved),
                 "can_deliver": (
                     project.status == ProjectStatus.READY_TO_DELIVER
-                    and len(approved) == config.MAX_SELECTED_CLIPS
+                    and len(approved) >= config.MIN_DELIVERY_CLIPS
                 ),
             }
         )
@@ -73,7 +73,8 @@ def deliveries_page(request: Request, db: Session = Depends(get_db)):
             "rows": rows,
             "progress_rows": progress_rows,
             "deliveries": deliveries,
-            "max_selected": config.MAX_SELECTED_CLIPS,
+            "min_delivery": config.MIN_DELIVERY_CLIPS,
+            "target_count": config.CLIP_TARGET_COUNT,
             "total_deliveries": db.query(func.count(Delivery.id)).scalar() or 0,
         },
     )

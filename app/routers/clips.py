@@ -11,13 +11,15 @@ from sqlalchemy.orm import Session
 from app import config
 from app.database import get_db
 from app.deps import get_project_or_404, parse_timestamp, redirect_with, render
-from app.models import Clip, ClipStatus, JobStatus, ProcessingJob, Project, ProjectStatus
-from app.services import highlight_service, job_service, status_service, subtitle_service, video_service
+from app.models import Clip, ClipStatus, JobStatus, ProcessingJob, Product, Project, ProjectStatus
+from app.services import analysis_service, highlight_service, job_service, status_service, subtitle_service, video_service
 
 router = APIRouter()
 
-MAX_SELECTED = config.MAX_SELECTED_CLIPS
-CROPS = ("left", "center", "right")
+# Clips Kitty keeps every clip that clears the bar; delivery needs at least one.
+MIN_DELIVERY = config.MIN_DELIVERY_CLIPS
+CROPS = tuple(config.CROP_POSITIONS)
+LAYOUTS = tuple(config.CLIP_LAYOUTS)
 
 
 # ------------------------------------------------------------------ pages ---
@@ -94,10 +96,16 @@ def clip_review(request: Request, project_id: int, db: Session = Depends(get_db)
             "segments": segments,
             "transcript": transcript,
             "crops": CROPS,
+            "layouts": LAYOUTS,
             "categories": config.CLIP_CATEGORIES,
-            "max_selected": MAX_SELECTED,
-            "ready_to_render": len(selected) == MAX_SELECTED,
-            "all_approved": len([c for c in selected if c.status == ClipStatus.APPROVED]) == MAX_SELECTED,
+            "products": sorted(project.products, key=lambda p: p.sort_order),
+            "target_count": project.target_clip_count or config.CLIP_TARGET_COUNT,
+            "min_delivery": MIN_DELIVERY,
+            "clip_min": int(config.clip_limits()[0]),
+            "clip_max": int(config.clip_limits()[1]),
+            "ready_to_render": len(selected) >= MIN_DELIVERY,
+            "all_approved": bool(selected) and all(c.status == ClipStatus.APPROVED for c in selected),
+            "analysis": analysis_service.summary(project),
             "whisper": config.whisper_available(),
             "ollama": config.ollama_check(),
         },
@@ -115,7 +123,7 @@ async def add_candidate(request: Request, project_id: int, db: Session = Depends
         payload = {
             "start_time": parse_timestamp(form.get("start_time")),
             "end_time": parse_timestamp(form.get("end_time")),
-            "category": str(form.get("category", "") or "Product benefit"),
+            "category": str(form.get("category", "") or config.CLIP_CATEGORIES[0]),
             "title": str(form.get("title", "") or "").strip(),
             "hook": str(form.get("hook", "") or "").strip(),
             "caption": str(form.get("caption", "") or "").strip(),
@@ -127,6 +135,9 @@ async def add_candidate(request: Request, project_id: int, db: Session = Depends
     except (ValueError, TypeError) as exc:
         return redirect_with(f"/projects/{project_id}/clips", err=str(exc))
 
+    if data["category"] not in config.CLIP_CATEGORIES:
+        data["category"] = config.CLIP_CATEGORIES[0]
+
     if not data["transcript_evidence"] and segments_available(project):
         data["transcript_evidence"] = highlight_service.evidence_for_range(
             subtitle_service.load_json_segments(project.transcript.segments_json),
@@ -134,14 +145,33 @@ async def add_candidate(request: Request, project_id: int, db: Session = Depends
             data["end_time"],
         )
 
+    layout = str(form.get("layout", "") or project.layout_default or "crop").lower()
+    if layout not in config.CLIP_LAYOUTS:
+        layout = "crop"
+    product_id = str(form.get("product_id", "") or "").strip()
+    product = db.get(Product, int(product_id)) if product_id.isdigit() else None
+    if product is not None and product.project_id != project.id:
+        product = None
+    price_text = str(form.get("price_text", "") or "").strip()[:80]
+    offer_text = str(form.get("offer_text", "") or "").strip()[:160]
+    hashtags = str(form.get("hashtags", "") or "").strip()[:400]
+    badge_text = " · ".join(part for part in (price_text, offer_text) if part)[:120]
+
     next_order = max([c.sort_order for c in project.clips] or [0]) + 1
     clip = Clip(
         project_id=project.id,
         status=ClipStatus.CANDIDATE,
         origin="manual",
         crop_position="center",
+        layout=layout,
         subtitle_enabled=True,
         sort_order=next_order,
+        product_id=product.id if product else None,
+        product_name=product.name if product else "",
+        price_text=price_text,
+        offer_text=offer_text,
+        badge_text=badge_text,
+        hashtags=hashtags,
         **data,
     )
     db.add(clip)
@@ -162,27 +192,26 @@ def segments_available(project: Project) -> bool:
 def auto_select(request: Request, project_id: int, db: Session = Depends(get_db)):
     project = get_project_or_404(db, project_id)
     already = [c for c in project.clips if c.status in status_service.SELECTED_STATUSES]
-    room = MAX_SELECTED - len(already)
-    if room <= 0:
-        return redirect_with(
-            f"/projects/{project_id}/clips", err=f"All {MAX_SELECTED} clip slots are already filled."
-        )
-    picked = 0
-    for clip in sorted(
+    candidates = sorted(
         (c for c in project.clips if c.status == ClipStatus.CANDIDATE),
-        key=lambda c: (c.sort_order, c.start_time),
-    ):
-        if picked >= room:
-            break
+        key=lambda c: (-c.score, c.sort_order, c.start_time),
+    )
+    picked = 0
+    for clip in candidates:
         clip.status = ClipStatus.SELECTED
-        clip.sort_order = picked + len(already)
+        clip.sort_order = len(already) + picked
         db.add(clip)
         picked += 1
     db.commit()
     status_service.sync_status(db, project)
+    if not picked:
+        return redirect_with(
+            f"/projects/{project_id}/clips",
+            err="No candidates to select. Run the analysis or add a clip manually.",
+        )
     return redirect_with(
         f"/projects/{project_id}/clips",
-        msg=f"Selected {picked} clip(s). {len(already) + picked}/{MAX_SELECTED} slots filled.",
+        msg=f"Selected {picked} candidate(s). {len(already) + picked} clip(s) in the delivery set.",
     )
 
 
@@ -209,9 +238,22 @@ async def update_clip(request: Request, clip_id: int, db: Session = Depends(get_
     crop = str(form.get("crop_position", clip.crop_position) or clip.crop_position).lower()
     if crop not in CROPS:
         crop = "center"
+    layout = str(form.get("layout", clip.layout) or clip.layout).lower()
+    if layout not in config.CLIP_LAYOUTS:
+        layout = clip.layout if clip.layout in config.CLIP_LAYOUTS else "crop"
     category = str(form.get("category", clip.category) or clip.category)
     if category not in config.CLIP_CATEGORIES:
-        category = clip.category
+        category = clip.category if clip.category in config.CLIP_CATEGORIES else config.CLIP_CATEGORIES[0]
+
+    product_id = str(form.get("product_id", "") or "").strip()
+    if product_id == "clear":
+        clip.product_id = None
+        clip.product_name = ""
+    elif product_id.isdigit():
+        product = db.get(Product, int(product_id))
+        if product is not None and product.project_id == project.id:
+            clip.product_id = product.id
+            clip.product_name = product.name[:160]
 
     clip.start_time = round(start, 3)
     clip.end_time = round(end, 3)
@@ -220,8 +262,15 @@ async def update_clip(request: Request, clip_id: int, db: Session = Depends(get_
     clip.hook = str(form.get("hook", clip.hook) or "").strip()
     clip.caption = str(form.get("caption", clip.caption) or "").strip()
     clip.cta = str(form.get("cta", clip.cta) or "").strip()
+    clip.hashtags = str(form.get("hashtags", clip.hashtags) or "").strip()[:400]
+    clip.price_text = str(form.get("price_text", clip.price_text) or "").strip()[:80]
+    clip.offer_text = str(form.get("offer_text", clip.offer_text) or "").strip()[:160]
+    clip.badge_text = " · ".join(
+        part for part in (clip.price_text, clip.offer_text) if part
+    )[:120]
     clip.explanation = str(form.get("explanation", clip.explanation) or "").strip()
     clip.crop_position = crop
+    clip.layout = layout
     clip.subtitle_enabled = form.get("subtitle_enabled") in ("on", "true", "1", "yes")
     # editing timing/content invalidates the previous draft
     if clip.status in (ClipStatus.RENDERED, ClipStatus.APPROVED):
@@ -258,12 +307,6 @@ async def clip_action(request: Request, clip_id: int, db: Session = Depends(get_
     if action == "select":
         if clip.status in (ClipStatus.SELECTED, ClipStatus.RENDERED, ClipStatus.APPROVED):
             return redirect_with(f"/projects/{project.id}/clips", msg="Clip is already selected.", anchor=anchor)
-        if len(selected_now) >= MAX_SELECTED:
-            return redirect_with(
-                f"/projects/{project.id}/clips",
-                err=f"You can only deliver {MAX_SELECTED} clips. Deselect one first.",
-                anchor=anchor,
-            )
         try:
             video_service.validate_clip_range(clip.start_time, clip.end_time, project.source_duration)
         except ValueError as exc:
@@ -346,10 +389,10 @@ async def render_selected(request: Request, project_id: int, db: Session = Depen
     form = await request.form()
     force = str(form.get("force", "") or "") in ("1", "on", "true")
     selected = [c for c in project.clips if c.status in status_service.SELECTED_STATUSES]
-    if len(selected) != MAX_SELECTED:
+    if len(selected) < MIN_DELIVERY:
         return redirect_with(
             f"/projects/{project_id}/clips",
-            err=f"Select exactly {MAX_SELECTED} clips before rendering (currently {len(selected)}).",
+            err=f"Select at least {MIN_DELIVERY} clip before rendering (currently {len(selected)}).",
         )
 
     to_render: list[int] = []

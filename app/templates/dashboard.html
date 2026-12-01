@@ -30,7 +30,7 @@
   <div class="stat">
     <div class="stat-label">Approved clips</div>
     <div class="stat-value">{{ stats.approved_clips }}</div>
-    <div class="stat-note">10 required per delivery</div>
+    <div class="stat-note">{{ min_delivery }} required per delivery</div>
   </div>
 </div>
 
@@ -73,7 +73,7 @@
     {% else %}
     <div class="empty">
       <strong>No projects yet</strong>
-      Create your first project to start turning a livestream into 10 shorts.
+      Create your first project to start turning a livestream into scored, captioned shorts.
       <div style="margin-top:12px"><a class="btn btn-primary" href="/projects/new">Create a project</a></div>
     </div>
     {% endif %}
@@ -88,12 +88,13 @@
     {% set rp_clips = rp_base ~ '/clips' if rp else '/clips' %}
     <ol class="quick-steps muted small" style="padding-left:18px; margin:6px 0 14px; line-height:2">
       <li><a href="/projects/new">Create a client &amp; project</a></li>
-      <li><a href="{{ rp_base ~ '/upload' }}">Upload the livestream (max 60 min)</a></li>
+      <li><a href="{{ rp_base ~ '/upload' }}">Upload the livestream (max 4 hours)</a></li>
       <li><a href="{{ rp_base }}">Transcribe — local Whisper or paste text</a></li>
-      <li><a href="{{ rp_base }}">Get highlight candidates (Ollama or manual)</a></li>
-      <li><a href="{{ rp_clips }}">Select exactly 10 clips</a></li>
-      <li><a href="{{ rp_clips }}">Render vertical MP4 drafts with FFmpeg</a></li>
-      <li><a href="{{ rp_clips }}">Approve all 10, then build the ZIP</a></li>
+      <li><a href="{{ rp_base }}">Add product catalog + optional chat replay</a></li>
+      <li><a href="{{ rp_base }}">Analyse live-selling moments (local, no cloud)</a></li>
+      <li><a href="{{ rp_clips }}">Review scored candidates and select clips</a></li>
+      <li><a href="{{ rp_clips }}">Render 9:16 drafts with burned-in captions</a></li>
+      <li><a href="{{ rp_clips }}">Approve at least {{ min_delivery }}, then build the ZIP</a></li>
     </ol>
     {% if rp %}
     <div class="field-hint" style="margin:-6px 0 12px">Steps 2–7 jump into your most recent project:
@@ -132,7 +133,7 @@
       <dd>{% if ffmpeg.available %}<span class="pill pill-ok">available</span> <span class="tiny faint mono">{{ ffmpeg.ffmpeg }}</span>{% else %}<span class="pill pill-err">missing</span> <span class="tiny" style="color:#ffb3b6">{{ ffmpeg.message }}</span>{% endif %}</dd>
       <dt>Whisper (STT)</dt>
       <dd>{% if whisper.available %}<span class="pill pill-ok">installed</span>{% else %}<span class="pill pill-warn">not installed</span> <span class="tiny faint">manual transcript still works</span>{% endif %}</dd>
-      <dt>Ollama (highlights)</dt>
+      <dt>Ollama (copy polish, optional)</dt>
       <dd>{% if ollama.available %}<span class="pill pill-ok">connected</span> <span class="tiny faint">{{ settings.ollama_model }}</span>{% else %}<span class="pill pill-warn">offline</span> <span class="tiny faint">{{ ollama.message }}</span>{% endif %}</dd>
       <dt>Storage</dt>
       <dd class="mono tiny">data/</dd>

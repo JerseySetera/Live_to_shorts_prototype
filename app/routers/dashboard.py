@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app import config
 from app.database import get_db
 from app.deps import render
 from app.models import (
@@ -91,5 +92,8 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
             "pending_jobs": pending_jobs,
             "recent_jobs": recent_jobs,
             "page_title": "Dashboard",
+            "min_delivery": config.MIN_DELIVERY_CLIPS,
+            "target_count": config.CLIP_TARGET_COUNT,
+            "quality_bar": config.quality_bar(),
         },
     )

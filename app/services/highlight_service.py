@@ -170,7 +170,7 @@ def normalise_suggestion(raw: dict, source_duration: float) -> dict | None:
         lowered = category_raw.lower()
         category = next(
             (c for c in ALLOWED_CATEGORIES if lowered and (lowered in c.lower() or c.lower() in lowered)),
-            "Product benefit",
+            config.CLIP_CATEGORIES[0],
         )
 
     title = str(raw.get("title") or "").strip()[:255]

@@ -13,7 +13,7 @@
   <div class="card">
     <div class="card-head">
       <h2>Upload livestream recording</h2>
-      <span class="card-sub">max {{ max_minutes }} minutes</span>
+      <span class="card-sub">max {{ '%g' | format(max_hours) }} hours</span>
     </div>
 
     <form id="upload-form" method="post" action="/projects/{{ project.id }}/upload" enctype="multipart/form-data">
@@ -41,6 +41,23 @@
       <button class="btn btn-primary btn-lg btn-block" type="submit" style="margin-top:14px">
         Upload &amp; validate
       </button>
+      <div class="tiny faint" style="margin-top:8px">Free disk space for uploads: {{ disk_free }}</div>
+    </form>
+
+    <div class="card-head" style="margin-top:22px">
+      <h2>Or link a file on this computer</h2>
+      <span class="card-sub">recommended for big recordings</span>
+    </div>
+    <form method="post" action="/projects/{{ project.id }}/upload/link">
+      <p class="small muted" style="margin-top:0">
+        Nothing is uploaded or copied: the app reads the video where it already is, so a
+        multi-gigabyte livestream is ready in seconds and uses no extra disk space.
+        In File Explorer, <strong>Shift + right-click</strong> the video, choose <em>Copy as path</em>, and paste it here.
+        Keep the file in place until the project is delivered.
+      </p>
+      <input type="text" class="mono" name="local_path" required
+             placeholder="C:\Users\you\Videos\livestream.mp4" style="width:100%">
+      <button class="btn btn-lg btn-block" type="submit" style="margin-top:10px">Link &amp; validate</button>
     </form>
   </div>
 
@@ -66,7 +83,7 @@
         <dt>File name</dt><dd class="mono tiny">{{ project.source_video_path.split('\\')[-1].split('/')[-1] }}</dd>
         <dt>Duration</dt><dd class="strong">{{ project.source_duration | fmt_duration }}
           {% if project.source_duration > max_minutes * 60 %}<span class="pill pill-err">over limit</span>
-          {% else %}<span class="pill pill-ok">within {{ max_minutes }} min</span>{% endif %}</dd>
+          {% else %}<span class="pill pill-ok">within {{ '%g' | format(max_hours) }} hours</span>{% endif %}</dd>
         {% if info %}
         <dt>Resolution</dt><dd class="mono">{{ info.resolution }} {% if info.width and info.height and info.width/info.height < 1 %}<span class="pill">portrait</span>{% else %}<span class="pill">landscape/square</span>{% endif %}</dd>
         <dt>File size</dt><dd>{{ info.size | fmt_bytes }}</dd>
@@ -74,13 +91,13 @@
         <dt>Frame rate</dt><dd class="mono">{{ info.fps }} fps</dd>
         <dt>Container</dt><dd class="mono tiny">{{ info.format_name }}</dd>
         {% endif %}
-        <dt>Stored at</dt><dd class="mono tiny faint">{{ project.source_video_path }}</dd>
+        <dt>{{ "Stored at" if "uploads" in project.source_video_path else "Linked from" }}</dt><dd class="mono tiny faint">{{ project.source_video_path }}</dd>
       </dl>
 
       {% if info %}
       <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap">
         <video controls class="thumb" style="aspect-ratio:16/9; background:#000"
-               src="{{ media_url(project.source_video_path) }}"></video>
+               preload="metadata" src="{{ review_video_url(project) }}"></video>
       </div>
       {% endif %}
 
@@ -107,7 +124,7 @@
   <div class="card-head"><h2>What happens next</h2></div>
   <div class="grid grid-3">
     <div class="note"><strong>1. Validate</strong><br>Extension, stream readability and duration are checked with FFprobe before anything is stored.</div>
-    <div class="note"><strong>2. Store</strong><br>The original file is copied locally and never modified or overwritten.</div>
+    <div class="note"><strong>2. Store</strong><br>An uploaded file is copied into the project folder; a linked file is read in place. The original is never modified or overwritten.</div>
     <div class="note"><strong>3. Continue</strong><br>Back on the project page you can transcribe the recording.</div>
   </div>
 </div>
