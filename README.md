@@ -88,7 +88,7 @@ python run.py
 
 ```powershell
 python run.py --check        # prints FFmpeg / Whisper / Ollama status and exits
-python -m pytest             # runs the automated test suite (116 tests)
+python -m pytest             # runs the automated test suite (119 tests)
 ```
 
 ---
