@@ -12,7 +12,15 @@ from app import config
 from app.database import get_db
 from app.deps import get_project_or_404, parse_timestamp, redirect_with, render
 from app.models import Clip, ClipStatus, JobStatus, ProcessingJob, Product, Project, ProjectStatus
-from app.services import analysis_service, highlight_service, job_service, status_service, subtitle_service, video_service
+from app.services import (
+    analysis_service,
+    ass_service,
+    highlight_service,
+    job_service,
+    status_service,
+    subtitle_service,
+    video_service,
+)
 
 router = APIRouter()
 
@@ -97,6 +105,9 @@ def clip_review(request: Request, project_id: int, db: Session = Depends(get_db)
             "transcript": transcript,
             "crops": CROPS,
             "layouts": LAYOUTS,
+            "caption_presets": ass_service.preset_choices(),
+            "default_preset": ass_service.resolve_preset(config.load_settings().get("caption_style")),
+            "pause_mode": str(config.load_settings().get("pause_removal", "gentle")),
             "categories": config.CLIP_CATEGORIES,
             "products": sorted(project.products, key=lambda p: p.sort_order),
             "target_count": project.target_clip_count or config.CLIP_TARGET_COUNT,
@@ -272,6 +283,9 @@ async def update_clip(request: Request, clip_id: int, db: Session = Depends(get_
     clip.crop_position = crop
     clip.layout = layout
     clip.subtitle_enabled = form.get("subtitle_enabled") in ("on", "true", "1", "yes")
+    clip.remove_pauses = form.get("remove_pauses") in ("on", "true", "1", "yes")
+    preset = str(form.get("caption_preset", "") or "").strip()
+    clip.caption_preset = preset if preset in ass_service.PRESETS else ""
     # editing timing/content invalidates the previous draft
     if clip.status in (ClipStatus.RENDERED, ClipStatus.APPROVED):
         clip.status = ClipStatus.SELECTED

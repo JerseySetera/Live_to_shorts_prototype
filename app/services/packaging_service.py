@@ -111,7 +111,7 @@ def build_csv(project: Project, clips: list[Clip]) -> str:
                 clip.layout,
                 f"{clip.start_time:.3f}",
                 f"{clip.end_time:.3f}",
-                f"{clip.duration:.3f}",
+                f"{(clip.rendered_duration or clip.duration):.3f}",
                 clip.status,
             ]
         )
@@ -137,7 +137,7 @@ def build_posting_plan(project: Project, clips: list[Clip]) -> str:
                 clip.offer_text,
                 f"{clip.score:.1f}",
                 clip.category,
-                f"{clip.duration:.3f}",
+                f"{(clip.rendered_duration or clip.duration):.3f}",
             ]
         )
     return buffer.getvalue()

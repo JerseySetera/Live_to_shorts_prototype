@@ -117,6 +117,145 @@ def _run_signals(
         return {}
 
 
+# ------------------------------------------------------------- learning ----
+# Like Clips Kitty's creator learning: the operator's own decisions nudge the
+# score of each moment *type*. Bounded (+/-6 points), additive, and inert until
+# there are enough decisions to mean something.
+LEARN_MIN_DECISIONS = 10
+LEARN_MAX_POINTS = 6.0
+_KEPT = (ClipStatus.SELECTED, ClipStatus.RENDERED, ClipStatus.APPROVED)
+
+
+def learned_category_bias(db: Session) -> tuple[dict[str, float], int]:
+    """Per-category score nudge from past selections/approvals/rejections.
+
+    Kept (selected, rendered, approved) counts +1; rejected counts -1; a
+    machine suggestion left unpicked in a project where the operator did pick
+    clips counts as a weak "no" (0.3).
+    """
+    rows = (
+        db.query(Clip.category, Clip.status, Clip.project_id)
+        .filter(Clip.origin == "analysis")
+        .all()
+    )
+    chose = {pid for _, status, pid in rows if status in _KEPT or status == ClipStatus.REJECTED}
+    stats: dict[str, list[float]] = {}
+    explicit = 0
+    for category, status, pid in rows:
+        if status in _KEPT:
+            yes, no = 1.0, 0.0
+            explicit += 1
+        elif status == ClipStatus.REJECTED:
+            yes, no = 0.0, 1.0
+            explicit += 1
+        elif status == ClipStatus.CANDIDATE and pid in chose:
+            yes, no = 0.0, 0.3
+        else:
+            continue
+        entry = stats.setdefault(category or "", [0.0, 0.0])
+        entry[0] += yes
+        entry[1] += no
+    if explicit < LEARN_MIN_DECISIONS:
+        return {}, 0
+    total_yes = sum(v[0] for v in stats.values())
+    total = sum(v[0] + v[1] for v in stats.values())
+    overall = (total_yes + 1.0) / (total + 2.0)
+    prior = 5.0  # pseudo-decisions: a category needs evidence to move
+    bias = {}
+    for category, (yes, no) in stats.items():
+        rate = (yes + overall * prior) / (yes + no + prior)
+        value = max(-LEARN_MAX_POINTS, min(LEARN_MAX_POINTS, 25.0 * (rate - overall)))
+        if abs(value) >= 0.5:
+            bias[category] = round(value, 1)
+    return bias, explicit
+
+
+# --------------------------------------------------------------- rerank ----
+RERANK_POOL = 8
+RERANK_MAX_BONUS = 6.0
+RERANK_SYSTEM = (
+    "You rank live-selling clips for TikTok/Reels. Judge each by: a hook in the "
+    "first seconds, a clear product, the price or deal said out loud, urgency, "
+    "and whether the seller's energy backs the words. Buyer roll-call and dead "
+    "air are weak. Return STRICT JSON only."
+)
+
+
+def _rerank_prompt(pool: list[dict]) -> str:
+    lines = [
+        "Order these clip candidates from MOST to LEAST likely to sell on a short-video feed.",
+        "",
+    ]
+    for index, item in enumerate(pool):
+        start = float(item.get("start_time", 0))
+        breakdown = item.get("score_breakdown") or {}
+        lines.append(
+            f"[{index}] {int(start // 60):02d}:{int(start % 60):02d} "
+            f"{item.get('category')} | price {item.get('price_text') or '-'} | "
+            f"offer {item.get('offer_text') or '-'} | audio {int(100 * breakdown.get('audio', 0))}% | "
+            f"visual {int(100 * breakdown.get('visual', 0))}%\n"
+            f"    \"{str(item.get('transcript_evidence') or '')[:280]}\""
+        )
+    lines += ["", 'Return JSON: {"order": [indices, best first, each index exactly once]}']
+    return "\n".join(lines)
+
+
+def _apply_rerank(candidates: list[dict], order: list) -> bool:
+    """Add a never-negative bonus by LLM rank; returns False on bad output."""
+    n = min(RERANK_POOL, len(candidates))
+    if n < 2:
+        return False
+    seen: list[int] = []
+    for value in order or []:
+        try:
+            index = int(value)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= index < n and index not in seen:
+            seen.append(index)
+    if len(seen) < n // 2:
+        return False
+    seen += [i for i in range(n) if i not in seen]
+    for rank, index in enumerate(seen):
+        bonus = round((n - 1 - rank) / max(n - 1, 1) * RERANK_MAX_BONUS, 1)
+        item = candidates[index]
+        item["score"] = round(min(100.0, float(item["score"]) + bonus), 1)
+        item.setdefault("score_breakdown", {})["llm_rerank"] = bonus
+    candidates.sort(key=lambda item: -float(item["score"]))
+    for position, item in enumerate(candidates, start=1):
+        item["sort_order"] = position
+    return True
+
+
+def _rerank_with_llm(candidates: list[dict], settings: dict, warnings: list[str]) -> None:
+    """Clips Kitty-style head-to-head rerank of the finalists (optional).
+
+    Small local models score everything in a narrow band; comparing the top
+    few side by side is more reliable. It only adds 0-6 points by rank, so a
+    bad answer can reorder the finalists but never sink a good clip.
+    """
+    if len(candidates) < 2 or not settings.get("llm_rerank", True):
+        return
+    try:
+        info = config.ollama_check()
+    except Exception:  # noqa: BLE001
+        return
+    if not info.get("available"):
+        return
+    model = str(settings.get("ollama_model") or "llama3.2")
+    if not info.get("model_ready") and info.get("models"):
+        model = info["models"][0]
+    pool = candidates[:RERANK_POOL]
+    try:
+        data = highlight_service._call_ollama(_rerank_prompt(pool), model, RERANK_SYSTEM)
+    except Exception as exc:  # noqa: BLE001 - deterministic order stays
+        warnings.append(f"Local rerank skipped: {exc}")
+        return
+    order = data.get("order") if isinstance(data, dict) else None
+    if not _apply_rerank(candidates, order):
+        warnings.append("Local rerank returned an unusable order - kept the signal ranking.")
+
+
 def _enrich_copy(
     candidates: list[dict],
     project: Project,
@@ -274,6 +413,7 @@ def analyze_project(
     layout = _resolve_layout(project, settings)
 
     # -------------------------------------------------------- candidates ---
+    bias, decisions = learned_category_bias(db)
     candidates = livesell_service.find_candidates(
         segments=segments,
         duration=duration,
@@ -284,9 +424,17 @@ def analyze_project(
         layout=layout,
         max_candidates=int(payload.get("max_candidates") or 0) or None,
         quality_bar=payload.get("quality_bar"),
+        category_bias=bias,
     )
     if progress_cb:
         progress_cb(0.86)
+    if decisions:
+        warnings.append(
+            f"Scoring adjusted to your taste from {decisions} past keep/reject decisions."
+        )
+
+    if candidates and bool(payload.get("use_llm", True)):
+        _rerank_with_llm(candidates, settings, warnings)
 
     if candidates and bool(payload.get("use_llm", True)):
         _enrich_copy(candidates, project, settings, warnings, progress_cb)

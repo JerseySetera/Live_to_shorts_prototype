@@ -72,9 +72,10 @@ def test_layouts_render_a_vertical_clip_with_rich_ass(fresh_db, project, transcr
     assert ass.exists()
     document = ass.read_text(encoding="utf-8")
     assert "[Script Info]" in document
-    assert "The price just dropped" in document
-    assert "₱299" in document and "Buy 1 Take 1" in document
-    assert "Comment MINE" in document
+    upper = document.upper()  # the default preset sets overlays in caps
+    assert "THE PRICE JUST DROPPED" in upper
+    assert "₱299" in document and "BUY 1 TAKE 1" in upper
+    assert "COMMENT MINE" in upper
     assert "Dialogue:" in document
 
     # The package still ships a plain SRT next to the burned-in render.

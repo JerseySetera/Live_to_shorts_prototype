@@ -516,3 +516,17 @@ dialog .dlg-foot { padding: 14px 18px 16px; display: flex; gap: 10px; justify-co
   .kv { grid-template-columns: 1fr; gap: 2px; }
   .kv dd { margin-bottom: 8px; }
 }
+
+/* ---------------------------------------------------------- style picker -- */
+.style-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.style-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px;
+  border: 2px solid var(--border); border-radius: 12px; cursor: pointer; background: var(--surface-2, transparent);
+  transition: border-color .15s, transform .15s; }
+.style-card:hover { transform: translateY(-2px); }
+.style-card input { position: absolute; opacity: 0; pointer-events: none; }
+.style-card img { width: 100%; height: auto; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 8px;
+  background: #222; display: block; }
+.style-card .style-name { font-weight: 700; font-size: .9rem; }
+.style-card .style-desc { font-size: .75rem; color: var(--text-dim); line-height: 1.35; }
+.style-card:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(35, 211, 196, .28); }
+.style-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -35,6 +35,7 @@ from app.services import (
     analysis_service,
     ass_service,
     packaging_service,
+    pause_service,
     status_service,
     subtitle_service,
     transcription_service,
@@ -274,15 +275,25 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
 
     settings = config.load_settings()
     clip_dir = video_service.clip_dir_for(clip.id)
-    segments = []
     transcript = project.transcript
-    if transcript is not None and clip.subtitle_enabled:
+    spoken: list[dict] = []
+    if transcript is not None:
         all_segments = subtitle_service.load_json_segments(transcript.segments_json)
-        segments = subtitle_service.clip_segments(all_segments, clip.start_time, clip.end_time)
+        spoken = subtitle_service.clip_segments(all_segments, clip.start_time, clip.end_time)
+
+    # --- pause removal: decide which parts of the clip to keep -------------
+    keep = None
+    mode = str(settings.get("pause_removal", "gentle") or "off").lower()
+    if mode != "off" and clip.remove_pauses and spoken:
+        profile = pause_service._rms_profile(project.source_video_path, clip.start_time, clip.duration)
+        keep = pause_service.plan_keep(spoken, clip.duration, mode=mode, audio_profile=profile)
+    out_duration = pause_service.kept_duration(keep, clip.duration)
+    # captions move onto the shortened timeline
+    segments = pause_service.remap_segments(spoken, keep) if clip.subtitle_enabled else []
 
     # SRT is written for the delivery package, even when ASS does the burn-in.
-    subtitle_service.write_clip_subtitles(clip_dir, segments, clip.duration)
-    subtitle_service.write_hook_subtitle(clip_dir, clip.hook, clip.duration)
+    subtitle_service.write_clip_subtitles(clip_dir, segments, out_duration)
+    subtitle_service.write_hook_subtitle(clip_dir, clip.hook, out_duration)
 
     out_w, out_h = config.output_size()
 
@@ -322,13 +333,13 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
         ass_path = ass_service.write_clip_ass(
             clip_dir,
             show_captions,
-            clip.duration,
+            out_duration,
             hook=show_hook,
             price_badge=badge,
             offer_text=offer,
             cta=cta,
             watermark=watermark,
-            style=str(settings.get("caption_style", "karaoke")),
+            style=ass_service.resolve_preset(clip.caption_preset or settings.get("caption_style")),
             width=width,
             height=height,
         )
@@ -353,10 +364,12 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
         burn_subtitles=burn,
         add_hook=add_hook,
         progress_cb=progress,
+        keep_ranges=keep,
     )
 
     # re-generated footage always goes back to human review
     clip.output_path = str(output)
+    clip.rendered_duration = round(out_duration, 3)
     clip.status = ClipStatus.RENDERED
     clip.last_error = ""
     clip.updated_at = datetime.utcnow()

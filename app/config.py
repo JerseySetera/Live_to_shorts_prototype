@@ -161,9 +161,14 @@ DEFAULT_SETTINGS: dict = {
     "analysis_visual": True,
     "analysis_chat": True,
     "llm_copy_enabled": True,
+    # Head-to-head rerank of the top 8 moments by the local model (optional).
+    "llm_rerank": True,
     # --- framing and overlays ----------------------------------------------
     "default_layout": "crop",
-    "caption_style": "karaoke",
+    # Caption / overlay design preset (see ass_service.PRESETS).
+    "caption_style": "bold_pop",
+    # Jump-cut pauses out of rendered clips: off | gentle | tight
+    "pause_removal": "gentle",
     "price_badge_enabled": True,
     "cta_banner_enabled": True,
     "watermark_text": "",

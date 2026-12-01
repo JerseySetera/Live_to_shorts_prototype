@@ -182,6 +182,18 @@
           <input type="checkbox" name="subtitle_enabled" id="f-subs" checked>
           <span><strong>Burn subtitles</strong> for this clip (word-synced from the transcript) and overlay the hook, price and CTA.</span>
         </label>
+        <label class="check">
+          <input type="checkbox" name="remove_pauses" id="f-pauses" checked>
+          <span><strong>Remove pauses</strong> ({{ pause_mode }} in Settings) - untick for a moment where the silence matters, like a slow product reveal.</span>
+        </label>
+        <div class="field">
+          <label>Caption &amp; CTA style</label>
+          <select name="caption_preset" id="f-preset">
+            <option value="">Settings default ({{ (caption_presets | selectattr('key', 'equalto', default_preset) | first).label }})</option>
+            {% for p in caption_presets %}<option value="{{ p.key }}">{{ p.label }}</option>{% endfor %}
+          </select>
+          <div class="field-hint">See all styles side by side in <a href="/settings#clip-style">Settings</a>.</div>
+        </div>
 
         <div class="clip-actions">
           <button class="btn btn-primary" id="save-clip-btn" type="submit" disabled>Load a clip to edit</button>
@@ -218,6 +230,7 @@
              data-price="{{ c.price_text | e }}" data-offer="{{ c.offer_text | e }}"
              data-hashtags="{{ c.hashtags | e }}"
              data-subs="{{ '1' if c.subtitle_enabled else '0' }}"
+             data-pauses="{{ '1' if c.remove_pauses else '0' }}" data-preset="{{ c.caption_preset }}"
              data-rendered="{{ media_url(c.output_path) }}">
           <div style="display:flex; gap:10px; align-items:flex-start">
             <div class="mono small faint" style="width:22px">{{ loop.index }}</div>
@@ -231,6 +244,9 @@
                 {% if c.price_text %}<span class="pill pill-ok">{{ c.price_text }}</span>{% endif %}
                 <span class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</span>
                 <span class="mono tiny faint">{{ c.duration | fmt_duration }}</span>
+                {% if c.output_path and c.rendered_duration and c.rendered_duration < c.duration - 0.5 %}
+                <span class="pill pill-info" title="Pauses removed in the rendered draft">⏩ {{ c.rendered_duration | fmt_duration }} after cuts</span>
+                {% endif %}
                 <span class="pill">{{ c.layout }}</span>
                 <span class="pill {{ 'badge-demo' if c.origin == 'demo' else '' }}">{{ c.origin }}</span>
               </div>
@@ -290,6 +306,7 @@
              data-price="{{ c.price_text | e }}" data-offer="{{ c.offer_text | e }}"
              data-hashtags="{{ c.hashtags | e }}"
              data-subs="{{ '1' if c.subtitle_enabled else '0' }}"
+             data-pauses="{{ '1' if c.remove_pauses else '0' }}" data-preset="{{ c.caption_preset }}"
              data-rendered="{{ media_url(c.output_path) }}">
           <h4>{{ c.title }}</h4>
           <div class="clip-meta">
@@ -525,6 +542,9 @@
       setValue("f-explanation", card.getAttribute("data-explanation"));
       var subs = document.getElementById("f-subs");
       if (subs) subs.checked = card.getAttribute("data-subs") === "1";
+      var pauses = document.getElementById("f-pauses");
+      if (pauses) pauses.checked = card.getAttribute("data-pauses") !== "0";
+      setValue("f-preset", card.getAttribute("data-preset") || "");
 
       saveBtn.disabled = false;
       saveBtn.textContent = "Save clip #" + id;

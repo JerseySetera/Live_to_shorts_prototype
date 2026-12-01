@@ -37,29 +37,47 @@ CUES: dict[str, list[tuple[str, float]]] = {
     "Product demonstration": [
         (r"\b(tingnan|look|check|demo|ipakita|show|quality|fabric|material|stitch|close[- ]?up|detail)\b", 1.0),
         (r"\b(suot|fit|haba|taas|lapad|dikit|up close|zoom)\b", 0.8),
+        # Praise while showing the item is how most Filipino sellers demo.
+        (r"\b(ganda|maganda|perfect|comfortable|comfy|soft|malambot|look at (?:that|this)|this one|eto|ito po)\b", 0.9),
     ],
     "Price drop": [
         (r"(₱|\bphp\b|\bpesos?\b|\bpresyo\b|\bprice\b|\bmagkano\b)", 1.5),
         (r"\b(discount|sale|off|bawas|drop|markdown|mura|less|promo)\b", 1.7),
+        # Spoken prices rarely carry a currency sign: "190 po", "600 lang",
+        # "original price 195", "Active is 240".
+        (r"\b(original|retail|regular|srp|presyo)\s*(price)?\b", 1.4),
+        (r"\b\d{2,5}\s*(lang|only|each|pesos?|dollars?|bucks)\b", 1.9),
+        (r"\b(price|presyo)\s+(niya|nya|is|po)\b|\b(is|for)\s+(only\s+)?\d{3,5}\b", 1.4),
+        (r"\b(for today|today only|ngayon lang|right now|dollars?\s+off)\b", 1.5),
     ],
     "Bundle deal": [
         (r"\b(bundle|buy\s*1\s*take\s*1|b1t1|take\s*2|2\s*for|3\s*for|set|libre|free)\b", 1.6),
+        (r"\bif you buy\s+\w+|\b\d+\s+for\s+\d{2,5}\b|\b(two|three|four|five|six|\d+)\s+(pairs?|pcs|pieces)\b", 1.7),
     ],
     "Scarcity / urgency": [
         (r"\b(last|limited|few|konti|ubos|sold\s*out|stocks?|habol|bilisan|hurry|today only|now na)\b", 1.7),
+        # Flash "mine" countdowns: "5, 4, 3, 2, 1" / "54321".
+        # Whisper often hears the countdown as "5 for 321".
+        (r"\b5\W{0,2}(?:4|for|four)\W{0,2}3\W{0,2}2\W{0,2}1\b|\bfive,?\s+four,?\s+three\b", 2.2),
+        (r"\b(isa na lang|last (pair|piece|size)|one left|natitira|wala na)\b", 1.6),
     ],
     "Social proof": [
         (r"\b(sold|orders?|congrats|thank you|salamat|reviews?|feedback|legit|nakaorder)\b", 1.2),
+        # Buyers claiming items live ("confirm", "mined") is the room selling.
+        (r"\b(confirm(ed)?|mined|nakuha|got it)\b", 1.3),
     ],
     "Objection handling": [
-        (r"\b(shrink|scam|return|refund|shipping|matagal|bakit|why|size|fit|sukat)\b", 1.1),
-        (r"\?", 0.4),
+        # "size" alone is stock talk, not an objection (it is the most common
+        # word in a sneaker sale): only real buyer doubts count here.
+        (r"\b(shrink|scam|return|refund|shipping|matagal|bakit|why|totoo ba|original ba|legit ba|masikip|maluwag)\b", 1.1),
+        (r"\?", 0.3),
     ],
     "Giveaway": [
         (r"\b(giveaway|raffle|pamigay|libreng|winner|prize|panalo)\b", 2.0),
     ],
     "Try-on / sizing": [
-        (r"\b(try on|fitting|suot|size|measure|model|small|medium|large|xl|2xl|3xl)\b", 1.2),
+        (r"\b(try on|fitting|suot|measure|true to size|fits? (?:well|small|big)|sakto)\b", 1.2),
+        (r"\b(size|small|medium|large|xl|2xl|3xl)\b", 0.6),
     ],
     "Comparison": [
         (r"\b(compare|versus|vs\.?|mas maganda|better than|original|old|new)\b", 1.0),
@@ -72,6 +90,7 @@ CUES: dict[str, list[tuple[str, float]]] = {
     ],
     "Call to action": [
         (r"\b(comment|mine|checkout|order now|bilhin|click|basket|cart|pm|dm|claim|link in bio|yellow basket)\b", 1.8),
+        (r"\b(code|type|mine na)\b", 1.0),
     ],
 }
 
@@ -110,13 +129,22 @@ CATEGORY_HOOK = {
     "Call to action": "Here's how to claim it",
 }
 
+# Ordered from most to least explicit. Group 1 is the amount.
 _PRICE_PATTERNS = [
-    re.compile(r"(?:₱|php|p|peso[s]?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.I),
-    re.compile(r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:php|pesos?|each|per piece)", re.I),
+    re.compile(r"(?:₱|\bphp\b\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.I),
+    re.compile(r"\b([0-9][0-9,]{1,6})\s*(?:php|pesos?)\b", re.I),
+    # Spoken Taglish prices: "600 lang", "190 each", "190 po yung price niya"
+    re.compile(r"\b([0-9]{2,5})\s*(?:lang|only|each|per piece|po\s+(?:yung\s+)?(?:price|presyo))\b", re.I),
+    re.compile(r"\b(?:price|presyo|srp|retail)\b\D{0,25}?\b([0-9]{2,5})\b", re.I),
+    re.compile(r"\b(?:is|for)\s+(?:only\s+)?([0-9]{3,5})\b(?!\s*(?:pairs?|pcs|pieces))", re.I),
 ]
+_DOLLAR_PATTERN = re.compile(r"\b([0-9]{2,5})\s*(?:dollars?|bucks)\b(?!\s+off)", re.I)
+_COUNTDOWNS = {"54321", "12345"}
+_COUNTDOWN_RE = re.compile(r"\b5\W{0,2}(?:4|for|four)\W{0,2}3\W{0,2}2\W{0,2}1\b", re.I)
 _OFFER_PATTERN = re.compile(
-    r"\b(buy\s*1\s*take\s*1|b1t1|\d+\s*%\s*off|bundle|2\s*for\s*\d+|3\s*for\s*\d+|"
-    r"free shipping|libre(?:ng)? shipping|free gift|plus free|promo)\b",
+    r"\b(buy\s*1\s*take\s*1|b1t1|\d+\s*%\s*off|\d+\s*dollars?\s*off|bundle|\d+\s*for\s*\d{2,5}|"
+    r"if you buy\s+(?:\w+\s+){0,2}?(?:pairs?|pieces?|pcs)|free shipping|libre(?:ng)? shipping|"
+    r"free gift|plus free|promo)\b",
     re.I,
 )
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
@@ -134,10 +162,10 @@ def detect_cues(text: str) -> dict[str, dict]:
         hits: list[str] = []
         score = 0.0
         for pattern, weight in patterns:
-            matches = pattern.findall(text)
+            matches = [m.group(0).strip() for m in pattern.finditer(text)]
             if matches:
                 score += weight * min(3, len(matches))
-                hits.extend(str(m).strip() for m in matches[:3])
+                hits.extend(matches[:3])
         if score > 0:
             found[category] = {"score": round(score, 2), "hits": hits[:6]}
     return found
@@ -185,22 +213,30 @@ def match_products(text: str, products: Iterable, start: float, end: float) -> l
 
 
 def extract_price(text: str) -> str:
+    """The price said in a window, as badge text.
+
+    When several prices are mentioned ("original 195 ... today 100 each"),
+    the *last* explicit one wins: in a live sale the deal price comes after
+    the reference price.
+    """
+    text = _COUNTDOWN_RE.sub(" ", text or "")
+    found: list[tuple[int, str]] = []
     for pattern in _PRICE_PATTERNS:
-        match = pattern.search(text or "")
-        if not match:
-            continue
-        raw = match.group(0).strip()
-        number = match.group(1)
-        if not raw:
-            continue
-        if raw.lower().startswith(("php", "p", "peso")):
-            return f"₱{number}"
-        return f"₱{number}"
-    return ""
+        for match in pattern.finditer(text):
+            number = match.group(1).strip().rstrip(",")
+            if not number or number.replace(",", "") in _COUNTDOWNS:
+                continue
+            found.append((match.start(1), f"₱{number}"))
+    for match in _DOLLAR_PATTERN.finditer(text):
+        found.append((match.start(1), f"${match.group(1)}"))
+    if not found:
+        return ""
+    found.sort()
+    return found[-1][1]
 
 
 def extract_offer(text: str) -> str:
-    match = _OFFER_PATTERN.search(text or "")
+    match = _OFFER_PATTERN.search(_COUNTDOWN_RE.sub(" ", text or ""))
     if not match:
         return ""
     return _norm(match.group(0)).title()
@@ -376,6 +412,191 @@ def _peak_indices(values: np.ndarray, *, min_distance: int = 12, limit: int = 20
     return collapsed[:limit]
 
 
+# ------------------------------------------------------- moment scoring v3 --
+# Modelled on how Clips Kitty scores moments, tuned for live selling:
+#
+#   * every per-second signal is percentile-ranked *within this stream*, so a
+#     quiet seller and a shouting one both produce usable peaks;
+#   * cue categories are weighted by how rare they are in this stream (a
+#     sneaker seller says "size" 120 times - that cannot make every window a
+#     highlight, but the one price reveal must stand out);
+#   * a "silence-to-explosion" energy jump catches reactions;
+#   * windows start on a fresh sentence at the hook (product intro) and end on
+#     a sentence end after the payoff (price / deal / countdown / CTA);
+#   * dead air and buyer roll-call ("Ate JC confirm size 9") are penalised;
+#   * near-duplicate moments are dropped by time overlap *and* by text
+#     similarity (sellers repeat the same pitch many times).
+
+PAUSE_SECONDS = 0.6
+HOOK_RE = re.compile(
+    r"\b(this is|this one|next|eto|ito na|ito po|meron (?:tayo|ako)|we have|i have|look at|tingnan|"
+    r"ang ganda|code is|code\b|presenting|new arrival|bagong)\b",
+    re.I,
+)
+PAYOFF_CATEGORIES = ("Price drop", "Bundle deal", "Scarcity / urgency", "Call to action", "Giveaway")
+_SENTENCE_END_RE = re.compile(r"[.!?…]['\")\]]*\s*$")
+_ROLLCALL_RE = re.compile(
+    r"\b(confirm(?:ed)?|ate|kuya|sis|size\s*\d+(?:\.5)?|size\s+(?:six|seven|eight|nine|ten|eleven|twelve))\b",
+    re.I,
+)
+_WORD_RE = re.compile(r"[a-z0-9']+")
+
+
+def _pct_rank(values) -> np.ndarray:
+    """Percentile rank 0..1 within the stream; an all-zero signal stays 0."""
+    array = np.asarray(values, dtype=np.float32)
+    if not array.size or float(array.max()) <= 1e-9:
+        return np.zeros_like(array)
+    order = array.argsort(kind="stable")
+    ranks = np.empty_like(array)
+    ranks[order] = np.arange(array.size, dtype=np.float32)
+    # ties share the mean rank so long flat stretches do not look like peaks
+    _, inverse, counts = np.unique(array, return_inverse=True, return_counts=True)
+    sums = np.bincount(inverse, weights=ranks)
+    ranks = (sums / counts)[inverse]
+    out = ranks / max(1, array.size - 1)
+    out[array <= 1e-9] = 0.0
+    return out.astype(np.float32)
+
+
+def _category_idf(segment_cues: list[dict]) -> dict[str, float]:
+    """Rarer cue categories in this stream weigh more (bounded idf)."""
+    total = max(1, len(segment_cues))
+    counts: dict[str, int] = {}
+    for item in segment_cues:
+        for category in item["cues"]:
+            counts[category] = counts.get(category, 0) + 1
+    idf = {}
+    for category, count in counts.items():
+        idf[category] = float(np.clip(np.log((total + 1) / (count + 1)) / np.log(8.0), 0.25, 1.6))
+    return idf
+
+
+def _weighted_cue_score(cues: dict[str, dict], idf: dict[str, float]) -> float:
+    return sum(item.get("score", 0.0) * idf.get(category, 1.0) for category, item in cues.items())
+
+
+def _energy_jump(rms: list[float], length: int) -> np.ndarray:
+    """Silence-to-explosion: loudness now versus the few seconds before."""
+    values = np.asarray(_fit(list(rms or []), length), dtype=np.float32)
+    jump = np.zeros(length, dtype=np.float32)
+    if not values.size or float(values.max()) <= 1e-9:
+        return jump
+    for second in range(8, length - 1):
+        before = float(np.median(values[second - 8:second - 1]))
+        now = float(values[second:second + 2].mean())
+        jump[second] = max(0.0, now - before)
+    return jump
+
+
+def _is_sentence_end(text: str) -> bool:
+    return bool(_SENTENCE_END_RE.search(str(text or "").strip()))
+
+
+def _boundary_flags(segments: list[dict]) -> tuple[list[bool], list[bool]]:
+    """Which segments may open a clip (fresh sentence) or close one."""
+    starts, ends = [], []
+    for index, segment in enumerate(segments):
+        prev = segments[index - 1] if index else None
+        nxt = segments[index + 1] if index + 1 < len(segments) else None
+        gap_before = float(segment["start"]) - float(prev["end"]) if prev else 99.0
+        gap_after = float(nxt["start"]) - float(segment["end"]) if nxt else 99.0
+        starts.append(prev is None or gap_before >= PAUSE_SECONDS or _is_sentence_end(prev.get("text", "")))
+        ends.append(nxt is None or gap_after >= PAUSE_SECONDS or _is_sentence_end(segment.get("text", "")))
+    return starts, ends
+
+
+def _fit_window(
+    peak: float,
+    segments: list[dict],
+    flags: tuple[list[bool], list[bool]],
+    seg_cues: list[dict],
+    *,
+    minimum: float,
+    maximum: float,
+    target: float,
+    duration: float,
+) -> tuple[float, float] | None:
+    """Sentence-aligned window around a peak: hook first, payoff last."""
+    can_start, can_end = flags
+    count = len(segments)
+    # --- start: a fresh sentence shortly before the peak; prefer a hook ----
+    lo, hi = peak - 0.7 * target, peak + 1.0
+    options = [i for i in range(count) if can_start[i] and lo <= float(segments[i]["start"]) <= hi]
+    if not options:
+        before = [i for i in range(count) if can_start[i] and float(segments[i]["start"]) <= peak]
+        options = before[-1:] or [0]
+    hooks = [i for i in options if HOOK_RE.search(str(segments[i].get("text", "")))]
+    ideal = peak - 0.3 * target
+    pool = hooks or options
+    first = min(pool, key=lambda i: abs(float(segments[i]["start"]) - ideal))
+    start = float(segments[first]["start"])
+
+    # --- end: a sentence end near the target length; reward a payoff -------
+    best_index, best_value = None, -1e9
+    for i in range(first, count):
+        end = float(segments[i]["end"])
+        length = end - start
+        if length > maximum:
+            break
+        if length < minimum or not can_end[i]:
+            continue
+        value = -abs(length - target) / max(1.0, target)
+        # the clip should close on (or just after) the deal / countdown / CTA
+        if any(c in seg_cues[i]["cues"] for c in PAYOFF_CATEGORIES):
+            value += 0.6
+        elif i > 0 and any(c in seg_cues[i - 1]["cues"] for c in PAYOFF_CATEGORIES):
+            value += 0.35
+        if value > best_value:
+            best_index, best_value = i, value
+    if best_index is None:
+        # no clean sentence end in range: fall back to the clock
+        end = min(duration, start + target)
+        if end - start < minimum:
+            return None
+        return round(max(0.0, start - 0.15), 3), round(end, 3)
+    end = float(segments[best_index]["end"])
+    nxt = segments[best_index + 1]["start"] if best_index + 1 < count else duration
+    # a breath of air at each end, never into the next sentence
+    return round(max(0.0, start - 0.15), 3), round(min(float(nxt), end + 0.35, duration), 3)
+
+
+def _speech_stats(segments: list[dict], start: float, end: float) -> tuple[float, float]:
+    """(speech coverage 0..1, longest silent gap in seconds) for a window."""
+    inside = _segments_for_range(segments, start, end)
+    if not inside:
+        return 0.0, end - start
+    spoken = sum(min(end, float(s["end"])) - max(start, float(s["start"])) for s in inside)
+    longest = max(0.0, float(inside[0]["start"]) - start)
+    for a, b in zip(inside, inside[1:]):
+        longest = max(longest, float(b["start"]) - float(a["end"]))
+    longest = max(longest, end - float(inside[-1]["end"]))
+    return max(0.0, min(1.0, spoken / max(1.0, end - start))), longest
+
+
+def _rollcall_ratio(segments: list[dict], start: float, end: float, seg_cues: list[dict],
+                    index_of: dict[int, int]) -> float:
+    """Share of the window that is buyer roll-call with nothing being sold."""
+    inside = _segments_for_range(segments, start, end)
+    if not inside:
+        return 0.0
+    filler = 0
+    for segment in inside:
+        cues = seg_cues[index_of[id(segment)]]["cues"]
+        selling = any(c in cues for c in ("Price drop", "Bundle deal", "Product demonstration", "Giveaway"))
+        if _ROLLCALL_RE.search(str(segment.get("text", ""))) and not selling:
+            filler += 1
+    return filler / len(inside)
+
+
+def _similar(a: str, b: str) -> float:
+    """Word-set similarity (fast, order-insensitive) for duplicate pitches."""
+    wa, wb = set(_WORD_RE.findall(a.lower())), set(_WORD_RE.findall(b.lower()))
+    if not wa or not wb:
+        return 0.0
+    return len(wa & wb) / len(wa | wb)
+
+
 def find_candidates(
     segments: list[dict],
     duration: float,
@@ -387,6 +608,7 @@ def find_candidates(
     layout: str = "crop",
     max_candidates: int | None = None,
     quality_bar: float | None = None,
+    category_bias: dict[str, float] | None = None,
 ) -> list[dict]:
     """Find scored, sentence-aligned live-selling clips. Pure function."""
     settings = config.load_settings()
@@ -394,125 +616,186 @@ def find_candidates(
     max_candidates = int(max_candidates or settings.get("max_candidates", 40) or 40)
     quality_bar = config.quality_bar() if quality_bar is None else float(quality_bar)
     products = list(products or [])
-    segments = [s for s in segments if str(s.get("text", "")).strip()]
+    category_bias = category_bias or {}
+    # copies: the caller's transcript dicts are never modified
+    segments = sorted(
+        (dict(s) for s in segments if str(s.get("text", "")).strip()),
+        key=lambda s: float(s.get("start", 0.0)),
+    )
     if not segments:
         return []
+    for segment in segments:
+        segment["start"] = float(segment.get("start", 0.0))
+        segment["end"] = max(segment["start"] + 0.05, float(segment.get("end", 0.0)))
 
-    duration = max(float(duration or 0.0), max(float(s.get("end", 0.0)) for s in segments))
+    duration = max(float(duration or 0.0), max(s["end"] for s in segments))
     length = int(max(1, round(duration + 0.999)))
 
     signals = signals or {}
-    combined = _fit(list(signals.get("combined") or []), length)
-    audio = _fit(list((signals.get("audio") or {}).get("score") or []), length)
-    visual = _fit(list((signals.get("visual") or {}).get("score") or []), length)
-    chat_score = _fit(list((chat or {}).get("score") or []), length)
-    cue_timeline, segment_cues = _cue_timeline(segments, length)
-    product_timeline = _product_timeline(segments, products, length)
+    audio_raw = _fit(list((signals.get("audio") or {}).get("score") or []), length)
+    visual_raw = _fit(list((signals.get("visual") or {}).get("score") or []), length)
+    chat_raw = _fit(list((chat or {}).get("score") or []), length)
+    jump_raw = _energy_jump((signals.get("audio") or {}).get("rms") or [], length)
 
-    def norm(values: list[float], percentile: float = 95.0) -> np.ndarray:
-        array = np.asarray(values, dtype=np.float32)
-        if not array.size:
-            return array
-        ceiling = float(np.percentile(array, percentile))
-        if ceiling <= 1e-6:
-            ceiling = float(array.max())
-        if ceiling <= 1e-6:
-            return np.zeros_like(array)
-        return np.clip(array / ceiling, 0.0, 1.0)
+    # --- text: rarity-weighted cues spread over each segment's seconds -------
+    _, seg_cues = _cue_timeline(segments, length)
+    idf = _category_idf(seg_cues)
+    text_raw = np.zeros(length, dtype=np.float32)
+    for item in seg_cues:
+        weighted = _weighted_cue_score(item["cues"], idf)
+        item["weighted"] = weighted
+        if weighted <= 0:
+            continue
+        segment = segments[item["index"]]
+        lo = max(0, int(segment["start"]))
+        hi = min(length, max(lo + 1, int(np.ceil(segment["end"]))))
+        text_raw[lo:hi] += weighted / max(1, hi - lo)
+    product_raw = np.asarray(_product_timeline(segments, products, length), dtype=np.float32)
 
-    cue_norm = norm(cue_timeline)
-    product_norm = np.asarray(product_timeline, dtype=np.float32)
-    fused = (
-        0.34 * np.asarray(combined, dtype=np.float32)
-        + 0.18 * np.asarray(audio, dtype=np.float32)
-        + 0.12 * np.asarray(visual, dtype=np.float32)
-        + 0.26 * cue_norm
-        + 0.10 * np.asarray(chat_score, dtype=np.float32)
-        + 0.06 * product_norm
-    )
-    smooth = _moving_average(fused.tolist(), window=5)
+    text = _pct_rank(_moving_average(text_raw.tolist(), window=3))
+    audio = _pct_rank(audio_raw)
+    visual = _pct_rank(visual_raw)
+    chat_pct = _pct_rank(chat_raw)
+    jump = _pct_rank(jump_raw)
 
-    # Candidate peaks: the fused signal plus the strongest text-only moments,
-    # so a quiet price reveal still becomes a clip.
-    peaks = _peak_indices(smooth, min_distance=max(6, int(target_length // 3)), limit=240)
-    for item in sorted(segment_cues, key=lambda value: -value["total"])[:60]:
-        peaks.append(int(float(segments[item["index"]].get("start", 0.0))))
-    seen_peaks: list[int] = []
+    # Live selling is talk-led: the transcript carries most of the weight.
+    # Chat replay, like Clips Kitty's audience data, is a small capped bonus
+    # on top, so a stream without chat is not penalised.
+    weights = {"text": 0.50, "audio": 0.24, "visual": 0.14, "jump": 0.12}
+    if not visual.any():
+        weights["text"] += weights.pop("visual")
+    channels = {"text": text, "audio": audio, "visual": visual, "jump": jump}
+    fused = sum(weights[name] * channels[name] for name in weights)
+    smooth = _moving_average(np.asarray(fused).tolist(), window=5)
+
+    # --- candidate peaks: fused, per-modality and strongest text lines -------
+    spacing = max(6, int(target_length // 3))
+    peaks = _peak_indices(smooth, min_distance=spacing, limit=240)
+    for curve in (text, audio, jump):
+        peaks += _peak_indices(curve, min_distance=spacing * 2, limit=40)
+    for item in sorted(seg_cues, key=lambda value: -value.get("weighted", 0.0))[:60]:
+        peaks.append(int(segments[item["index"]]["start"]))
+    seen: list[int] = []
     for peak in peaks:
-        if any(abs(peak - existing) < max(4, int(target_length // 4)) for existing in seen_peaks):
-            continue
-        seen_peaks.append(peak)
+        if all(abs(peak - existing) >= max(4, int(target_length // 4)) for existing in seen):
+            seen.append(peak)
 
-    accepted: list[dict] = []
-    accepted_ranges: list[tuple[float, float]] = []
-    for peak in seen_peaks:
-        if len(accepted) >= max_candidates * 2:
-            break
-        peak_time = float(peak)
-        start = _snap_start(peak_time - target_length * 0.38, segments)
-        end = _snap_end(start + target_length, segments)
-        if end - start < minimum:
-            end = _snap_end(start + minimum, segments) if start + minimum <= duration else duration
-        if end - start > maximum:
-            end = start + maximum
-        if end - start < minimum or end > duration + 0.5:
+    flags = _boundary_flags(segments)
+    index_of = {id(segment): index for index, segment in enumerate(segments)}
+
+    def top_third(values: np.ndarray, lo: int, hi: int) -> float:
+        window = values[lo:hi]
+        if not window.size:
+            return 0.0
+        k = max(1, window.size // 3)
+        return float(np.sort(window)[-k:].mean())
+
+    scored: list[dict] = []
+    tried: set[tuple[float, float]] = set()
+    for peak in seen:
+        window = _fit_window(
+            float(peak), segments, flags, seg_cues,
+            minimum=minimum, maximum=maximum, target=target_length, duration=duration,
+        )
+        if window is None or window in tried:
             continue
-        if end - start < minimum:
+        tried.add(window)
+        start, end = window
+        if end - start < minimum - 0.01 or end > duration + 0.5:
             continue
-        if any(
-            min(end, other_end) - max(start, other_start) > 0.35 * min(end - start, other_end - other_start)
-            for other_start, other_end in accepted_ranges
-        ):
+        clip_text = _text_for_range(segments, start, end)
+        if not clip_text:
             continue
 
-        text = _text_for_range(segments, start, end)
-        if not text:
-            continue
-        cues = detect_cues(text)
-        category = dominant_category(cues)
-        matches = match_products(text, products, start, end)
+        lo, hi = max(0, int(start)), min(length, int(np.ceil(end)))
+        parts = {
+            "text": top_third(text, lo, hi),
+            "audio": top_third(audio, lo, hi),
+            "visual": top_third(visual, lo, hi),
+            "jump": float(jump[lo:hi].max()) if hi > lo else 0.0,
+            "chat": top_third(chat_pct, lo, hi),
+        }
+        # Signals make up to 80 points; the live-selling structure (story arc,
+        # deal, product, audience, learned taste) adds up to ~20, so only a
+        # moment that is loud, on-topic AND well-built reaches the 90s.
+        base = 80.0 * sum(weights[name] * parts[name] for name in weights)
+        audience = 6.0 * parts["chat"]
+
+        cues = detect_cues(clip_text)
+        weighted = {c: v["score"] * idf.get(c, 1.0) for c, v in cues.items()}
+        category = max(weighted.items(), key=lambda kv: kv[1])[0] if weighted else "Product demonstration"
+        matches = match_products(clip_text, products, start, end)
         product = matches[0]["product"] if matches else None
         product_name = str(getattr(product, "name", "") or "") if product else ""
-
-        price = extract_price(text)
+        price = extract_price(clip_text)
         if not price and product is not None:
             price = str(getattr(product, "price_text", "") or "").strip()
-        offer = extract_offer(text)
+        offer = extract_offer(clip_text)
 
-        seconds = slice(max(0, int(start)), min(length, int(np.ceil(end))))
-        peak_value = float(smooth[seconds].max()) if smooth.size else 0.0
-        cue_value = float(cue_norm[seconds].max()) if cue_norm.size else 0.0
-        audio_value = float(np.mean(audio[max(0, int(start)):min(length, int(np.ceil(end)))]) or 0.0)
-        visual_value = float(np.mean(visual[max(0, int(start)):min(length, int(np.ceil(end)))]) or 0.0)
-        chat_value = float(np.mean(chat_score[max(0, int(start)):min(length, int(np.ceil(end)))]) or 0.0)
-
-        score = (
-            46.0 * peak_value
-            + 18.0 * cue_value
-            + 10.0 * audio_value
-            + 6.0 * visual_value
-            + 10.0 * chat_value
-            + (10.0 if product is not None else 0.0)
+        # --- live-selling story: hook early, payoff later -----------------
+        inside = _segments_for_range(segments, start, end)
+        cut = start + 0.4 * (end - start)
+        hook_early = any(HOOK_RE.search(str(s.get("text", ""))) for s in inside if s["start"] <= cut)
+        payoff_late = any(
+            any(c in seg_cues[index_of[id(s)]]["cues"] for c in PAYOFF_CATEGORIES)
+            for s in inside if s["start"] >= start + 0.25 * (end - start)
         )
-        # Cross-signal bonus: what was said, what the room did, and what the
-        # product catalog knows all agree.
-        agreements = sum(1 for value in (cue_value, audio_value, visual_value, chat_value) if value >= 0.45)
-        score += 2.0 * max(0, agreements - 1)
+        arc = 6.0 if (hook_early and payoff_late) else 2.0 if payoff_late else 0.0
+        deal = (3.0 if price else 0.0) + (2.0 if offer else 0.0)
+        product_bonus = 3.0 if product is not None else 0.0
+        learned = float(np.clip(category_bias.get(category, 0.0), -6.0, 6.0))
+
+        coverage, longest_gap = _speech_stats(segments, start, end)
+        dead_air = min(12.0, 20.0 * max(0.0, 0.62 - coverage) + 1.5 * max(0.0, longest_gap - 3.0))
+        rollcall = _rollcall_ratio(segments, start, end, seg_cues, index_of)
+        filler = 10.0 * max(0.0, rollcall - 0.35) / 0.65
+
+        score = base + audience + arc + deal + product_bonus + learned - dead_air - filler
         score = round(max(0.0, min(100.0, score)), 1)
+        scored.append({
+            "start": start, "end": end, "score": score, "text": clip_text, "cues": cues,
+            "category": category, "product": product, "product_name": product_name,
+            "price": price, "offer": offer, "parts": parts, "arc": arc, "deal": deal,
+            "learned": learned, "dead_air": dead_air, "filler": filler, "coverage": coverage,
+        })
 
-        if score < quality_bar:
+    # --- best first; drop overlaps and repeated pitches ---------------------
+    scored.sort(key=lambda item: -item["score"])
+    accepted: list[dict] = []
+    kept: list[dict] = []
+    for item in scored:
+        if item["score"] < quality_bar:
+            break
+        start, end = item["start"], item["end"]
+        if any(
+            min(end, other["end"]) - max(start, other["start"])
+            > 0.2 * min(end - start, other["end"] - other["start"])
+            for other in kept
+        ):
             continue
+        # word-set overlap: the same pitch repeated a minute later
+        if any(_similar(item["text"], other["text"]) > 0.45 for other in kept):
+            continue
+        kept.append(item)
 
+        category = item["category"]
+        product_name = item["product_name"]
+        product = item["product"]
+        price, offer, cues, parts = item["price"], item["offer"], item["cues"], item["parts"]
         cta = CATEGORY_CTA.get(category, "Comment MINE to reserve yours")
-        title = _title(product_name, category, text)
-        hook = _hook(category, text)
-        evidence = text[:600]
         breakdown = {
-            "peak": round(peak_value, 3),
-            "cues": round(cue_value, 3),
-            "audio": round(audio_value, 3),
-            "visual": round(visual_value, 3),
-            "chat": round(chat_value, 3),
+            "peak": round(item["score"] / 100.0, 3),
+            "cues": round(parts["text"], 3),
+            "audio": round(parts["audio"], 3),
+            "visual": round(parts["visual"], 3),
+            "energy_jump": round(parts["jump"], 3),
+            "chat": round(parts["chat"], 3),
+            "story_arc": item["arc"],
+            "deal": item["deal"],
+            "learned": item["learned"],
+            "dead_air_penalty": round(item["dead_air"], 1),
+            "rollcall_penalty": round(item["filler"], 1),
+            "speech_coverage": round(item["coverage"], 2),
             "product": bool(product is not None),
             "category": category,
             "cue_hits": {key: value.get("hits", [])[:4] for key, value in cues.items()},
@@ -522,19 +805,23 @@ def find_candidates(
                 "start_time": round(start, 3),
                 "end_time": round(end, 3),
                 "category": category,
-                "title": title,
-                "hook": hook,
+                "title": _title(product_name, category, item["text"]),
+                "hook": _hook(category, item["text"]),
                 "caption": _caption(product_name, price, offer, category, cta),
                 "cta": cta,
                 "hashtags": _hashtags(product_name, category, platform),
-                "transcript_evidence": evidence,
+                "transcript_evidence": item["text"][:600],
                 "explanation": (
                     f"Live-selling {category.lower()} moment. "
-                    f"Cue strength {int(cue_value * 100)}%, audio {int(audio_value * 100)}%, "
-                    f"visual {int(visual_value * 100)}%, chat {int(chat_value * 100)}%."
+                    f"Talk {int(parts['text'] * 100)}%, audio {int(parts['audio'] * 100)}%, "
+                    f"visual {int(parts['visual'] * 100)}%, chat {int(parts['chat'] * 100)}% "
+                    "(ranked within this stream)."
+                    + (" Hook then payoff." if item["arc"] >= 6 else "")
+                    + (f" Price {price}." if price else "")
+                    + (f" Offer: {offer}." if offer else "")
                     + (f" Product: {product_name}." if product_name else "")
                 ),
-                "score": score,
+                "score": item["score"],
                 "score_breakdown": breakdown,
                 "product_id": getattr(product, "id", None) if product is not None else None,
                 "product_name": product_name,
@@ -545,11 +832,9 @@ def find_candidates(
                 "origin": "analysis",
             }
         )
-        accepted_ranges.append((start, end))
         if len(accepted) >= max_candidates:
             break
 
-    accepted.sort(key=lambda item: -item["score"])
     for order, item in enumerate(accepted, start=1):
         item["sort_order"] = order
     return accepted

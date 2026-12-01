@@ -59,6 +59,10 @@
           <input type="checkbox" name="llm_copy_enabled" {% if settings.llm_copy_enabled %}checked{% endif %}>
           <span><strong>Polish copy with local Ollama</strong> when available (timestamps never change)</span>
         </label>
+        <label class="check">
+          <input type="checkbox" name="llm_rerank" {% if settings.llm_rerank %}checked{% endif %}>
+          <span><strong>Rerank the top 8 with local Ollama</strong>: compares the finalists side by side and adds up to +6 points (needs Ollama on; uses ~5 GB RAM briefly)</span>
+        </label>
 
         <hr style="border:none; border-top:1px solid var(--border); margin:18px 0">
 
@@ -149,14 +153,48 @@
           <span><strong>CTA banner</strong> — show the clip's call to action near the bottom</span>
         </label>
 
+        <hr style="border:none; border-top:1px solid var(--border); margin:18px 0">
+
+        <div class="field" id="clip-style">
+          <label>Caption &amp; CTA style</label>
+          <div class="field-hint" style="margin-bottom:10px">
+            Rendered by the same engine as your clips{% if caption_presets %}, on a frame from your latest upload{% endif %}.
+            You can override it per clip in the clip editor.
+          </div>
+          <div class="style-grid">
+            {% for p in caption_presets %}
+            <label class="style-card">
+              <input type="radio" name="caption_style" value="{{ p.key }}" {% if current_preset == p.key %}checked{% endif %}>
+              <img src="/settings/style-preview/{{ p.key }}.png" alt="{{ p.label }} preview" loading="lazy" width="180" height="320">
+              <span class="style-name">{{ p.label }}</span>
+              <span class="style-desc">{{ p.description }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Remove pauses (jump cuts)</label>
+          <select name="pause_removal">
+            {% for value, label in pause_modes %}
+            <option value="{{ value }}" {% if settings.pause_removal == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <div class="field-hint">
+            Cuts dead air out of rendered clips so they play at short-video pace. Only quiet gaps between
+            words are cut (a loud reaction is kept); captions stay synced. Turn it off per clip for a
+            silent product reveal.
+          </div>
+        </div>
+
         <div class="field-row" style="margin-top:14px">
           <div class="field">
-            <label>Subtitle caption font size</label>
-            <input type="number" name="subtitle_font_size" min="24" max="120" value="{{ settings.subtitle_font_size or 54 }}">
+            <label>Caption size (64 = preset default)</label>
+            <input type="number" name="subtitle_font_size" min="38" max="102" value="{{ settings.subtitle_font_size or 64 }}">
           </div>
           <div class="field">
-            <label>Hook / CTA font size</label>
-            <input type="number" name="hook_font_size" min="24" max="120" value="{{ settings.hook_font_size or 58 }}">
+            <label>Hook size (70 = preset default)</label>
+            <input type="number" name="hook_font_size" min="42" max="112" value="{{ settings.hook_font_size or 70 }}">
           </div>
         </div>
 

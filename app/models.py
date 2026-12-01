@@ -303,6 +303,13 @@ class Clip(Base):
     crop_position: Mapped[str] = mapped_column(String(20), default="center", nullable=False)
     layout: Mapped[str] = mapped_column(String(20), default="crop", nullable=False)
     subtitle_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Per-clip render options: cut pauses (False = keep this clip's timing
+    # as-is, e.g. a silent product reveal) and the caption design ("" = the
+    # preset chosen in Settings).
+    remove_pauses: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    caption_preset: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    # Length of the rendered MP4 (shorter than end-start when pauses were cut).
+    rendered_duration: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default=ClipStatus.CANDIDATE, nullable=False, index=True)
     output_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
     # --- live-selling scoring and metadata ----------------------------------

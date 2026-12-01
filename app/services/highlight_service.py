@@ -105,6 +105,9 @@ def _call_ollama(prompt: str, model: str, system: str) -> dict:
         # Local CPU inference for a 7B model is slow (~9 tok/s here), and a full
         # suggestion list is a long answer: give it room, but never unbounded.
         "options": {"temperature": 0.2, "num_predict": 3000},
+        # Unload the model (~5 GB RAM for a 7B) a minute after the analysis
+        # instead of Ollama's default five, so renders get the memory back.
+        "keep_alive": "1m",
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": prompt},

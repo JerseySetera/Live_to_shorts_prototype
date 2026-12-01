@@ -61,6 +61,9 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("clips", "badge_text", "VARCHAR(120) NOT NULL DEFAULT ''"),
     ("clips", "chat_evidence", "TEXT NOT NULL DEFAULT ''"),
     ("processing_jobs", "heartbeat_at", "DATETIME"),
+    ("clips", "remove_pauses", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("clips", "caption_preset", "VARCHAR(30) NOT NULL DEFAULT ''"),
+    ("clips", "rendered_duration", "FLOAT NOT NULL DEFAULT 0"),
 ]
 
 _INDEXES: list[str] = [

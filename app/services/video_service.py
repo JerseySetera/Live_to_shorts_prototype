@@ -266,13 +266,14 @@ def _split_filter_complex(
     height: int,
     fps: int,
     extras: list[str],
+    cut: str = "",
 ) -> str:
     """Seller on top, product card below. Used only when an image is supplied."""
     top_h = max(2, int(round(height * 0.62 / 2.0)) * 2)
     bottom_h = max(2, height - top_h)
     tail = ",".join(["fps=%d" % fps] + extras)
     return (
-        f"[0:v]scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"[0:v]{cut}scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
         f"crop={width}:{top_h},setsar=1[top];"
         f"[1:v]scale={width}:{bottom_h}:force_original_aspect_ratio=decrease:flags=lanczos,"
         f"pad={width}:{bottom_h}:(ow-iw)/2:(oh-ih)/2:color=0x101010,setsar=1[bot];"
@@ -304,6 +305,7 @@ def build_render_command(
     layout: str = "crop",
     product_image: str | None = None,
     threads: int | None = None,
+    keep_ranges: list[tuple[float, float]] | None = None,
 ) -> list[str]:
     """Build the FFmpeg argv used to render one vertical clip (pure function).
 
@@ -330,6 +332,24 @@ def build_render_command(
     )
     use_complex = layout == "split" and bool(product_image)
 
+    # Pause removal: keep only these clip-relative ranges, back to back.
+    # Video runs on the fps grid and audio is regrouped into frames of exactly
+    # 1/fps (48 kHz / fps samples), so one select expression cuts both
+    # streams at identical instants and lip sync cannot drift.
+    cut_video = cut_audio = ""
+    out_duration = duration
+    if keep_ranges:
+        from app.services import pause_service
+
+        expr = pause_service.select_expression(keep_ranges)
+        cut_video = f"fps={fps},select='{expr}',setpts=N/{fps}/TB,"
+        samples = 48000 // fps
+        cut_audio = (
+            f"aresample=48000:first_pts=0,asetnsamples=n={samples}:p=0,"
+            f"aselect='{expr}',asetpts=N/SR/TB"
+        )
+        out_duration = max(0.1, pause_service.kept_duration(keep_ranges, duration))
+
     cmd = [
         ffmpeg_bin,
         "-hide_banner",
@@ -346,26 +366,30 @@ def build_render_command(
     if use_complex:
         # Input seek so the still image can start at 0 and loop for the clip.
         cmd += ["-ss", f"{start:.3f}", "-i", str(source), "-loop", "1", "-i", str(product_image)]
-        graph = _split_filter_complex(width=width, height=height, fps=fps, extras=extras)
-        cmd += ["-filter_complex", graph, "-map", "[vout]", "-t", f"{duration:.3f}"]
+        graph = _split_filter_complex(width=width, height=height, fps=fps, extras=extras, cut=cut_video)
+        cmd += ["-filter_complex", graph, "-map", "[vout]", "-t", f"{out_duration:.3f}"]
     else:
         # Input seeking (-ss before -i): FFmpeg jumps to the nearest keyframe
         # instead of decoding the whole recording up to the clip, and the
         # filter graph sees clip-relative timestamps, so the clip-relative
         # ASS/SRT captions line up. (Output seeking took minutes per clip on
         # a 4K source and burned captions against the source timeline.)
+        # -t before -i limits what is *read*, so FFmpeg stops at the clip end
+        # (with pauses removed the output is shorter than the input range).
         cmd += [
             "-ss", f"{start:.3f}",
-            "-i", str(source),
             "-t", f"{duration:.3f}",
+            "-i", str(source),
             "-map", "0:v:0?",
         ]
         chain = _video_chain(layout, width, height, frac)
-        vf = ",".join([chain, f"fps={fps}"] + extras)
+        vf = cut_video + ",".join([chain, f"fps={fps}"] + extras)
         cmd += ["-vf", vf]
 
     if audio:
         cmd += ["-map", "0:a:0?"]
+        if cut_audio:
+            cmd += ["-af", cut_audio]
     if threads:
         # -threads before -i only covers the decoder; this one is for x264.
         cmd += ["-threads", str(int(threads))]
@@ -404,6 +428,7 @@ def render_clip(
     burn_subtitles: bool = True,
     add_hook: bool = True,
     progress_cb: Callable[[float], None] | None = None,
+    keep_ranges: list[tuple[float, float]] | None = None,
 ) -> Path:
     """Render one vertical clip, reporting progress 0.0 -> 1.0.
 
@@ -465,9 +490,12 @@ def render_clip(
         crf=crf,
         progress=True,
         threads=config.worker_threads(),
+        keep_ranges=keep_ranges,
     )
 
     total = max(0.1, float(end) - float(start))
+    if keep_ranges:
+        total = max(0.1, sum(b - a for a, b in keep_ranges))
     err_file = config.TEMP_DIR / f"ffmpeg_{output.stem}_{abs(hash(output)) % 99999}.log"
     err_file.parent.mkdir(parents=True, exist_ok=True)
 

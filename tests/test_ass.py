@@ -82,26 +82,33 @@ def test_build_clip_ass_includes_caption_hook_badge_cta_and_watermark():
     assert "PlayResX: 1080" in document
     assert "PlayResY: 1920" in document
     assert "Style: Caption" in document
-    assert "The price just dropped" in document
-    assert "₱299 Buy 1 Take 1" in document
-    assert "Comment MINE" in document
+    # default preset (Bold Pop) is all caps with the spoken word highlighted
+    assert "THE PRICE JUST DROPPED" in document
+    assert r"₱299\N{\fs40}BUY 1 TAKE 1" in document  # price over offer, one sticker
+    assert "COMMENT MINE" in document
     assert "@maxlin" in document
-    assert "{\\k" in document  # karaoke word timing
+    assert r"\c&H00E5FF&" in document  # yellow active word
     assert document.count("Dialogue:") >= 4
 
 
-def test_build_clip_ass_clean_style_has_no_karaoke():
+def test_build_clip_ass_clean_style_keeps_sentence_case():
     document = ass_service.build_clip_ass(SEGMENTS, 6.0, style="clean")
-    assert "{\\k" not in document
-    assert "This cotton tee" in document
+    assert r"{\k" not in document
+    assert "Segoe UI Semibold" in document  # legacy 'clean' -> Clean Box preset
+    assert "cotton tee" in document
+
+
+def test_classic_karaoke_preset_still_fills_words():
+    document = ass_service.build_clip_ass(SEGMENTS, 6.0, style="karaoke_fill")
+    assert r"{\k" in document
 
 
 def test_build_clip_ass_ignores_unknown_style_and_empty_overlays():
-    document = ass_service.build_clip_ass(SEGMENTS, 6.0, style="neon")
-    assert "{\\k" in document  # falls back to karaoke
-    assert document.count("Dialogue:") == sum(
-        len(ass_service.chunk_words(ass_service.words_for_segment(s))) for s in SEGMENTS
-    )
+    document = ass_service.build_clip_ass(SEGMENTS, 6.0, style="does-not-exist")
+    assert "Arial Black" in document  # falls back to the default preset
+    # active mode: one event per spoken word, nothing else when overlays are empty
+    words = sum(len(ass_service.words_for_segment(s)) for s in SEGMENTS)
+    assert document.count("Dialogue:") == words
 
 
 def _dialogue_ranges(document: str) -> list[tuple[float, float]]:

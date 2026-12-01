@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Request
 
 from app import config
 from app.deps import redirect_with, render
+from app.services import ass_service
 
 router = APIRouter()
 
@@ -18,6 +21,7 @@ BOOL_FIELDS = {
     "analysis_visual",
     "analysis_chat",
     "llm_copy_enabled",
+    "llm_rerank",
     "price_badge_enabled",
     "cta_banner_enabled",
 }
@@ -30,6 +34,7 @@ TEXT_FIELDS = (
     "default_language",
     "default_layout",
     "caption_style",
+    "pause_removal",
 )
 
 
@@ -52,8 +57,42 @@ def settings_page(request: Request):
             "clip_limits": config.clip_limits(),
             "clip_min": config.CLIP_MIN_DURATION,
             "clip_max": config.CLIP_MAX_DURATION,
+            "caption_presets": ass_service.preset_choices(),
+            "current_preset": ass_service.resolve_preset(config.load_settings().get("caption_style")),
+            "pause_modes": [
+                ("off", "Off - keep every pause"),
+                ("gentle", "Gentle - shorten pauses over 1.2 s (recommended)"),
+                ("tight", "Tight - shorten pauses over 0.6 s (fast, punchy)"),
+            ],
         },
     )
+
+
+def _preview_background():
+    """Newest project poster frame, so previews show the operator's own video."""
+    frames = sorted(config.THUMBNAILS_DIR.glob("project_*.jpg"), key=lambda p: p.stat().st_mtime)
+    return frames[-1] if frames else None
+
+
+@router.get("/settings/style-preview/{preset}.png")
+def style_preview(preset: str):
+    from fastapi import HTTPException
+    from fastapi.responses import FileResponse
+
+    if preset not in ass_service.PRESETS:
+        raise HTTPException(status_code=404, detail="Unknown preset")
+    background = _preview_background()
+    stamp = "none"
+    if background is not None:
+        stamp = f"{background.stem}-{int(background.stat().st_mtime)}"
+    design = int(Path(ass_service.__file__).stat().st_mtime)
+    out = config.TEMP_DIR / "style_previews" / f"{preset}_{stamp}_{design}.png"
+    if not out.exists():
+        try:
+            ass_service.render_style_preview(preset, out, background)
+        except Exception as exc:  # noqa: BLE001 - show a readable error instead of a 500
+            raise HTTPException(status_code=500, detail=f"Preview failed: {exc}") from exc
+    return FileResponse(out, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/settings")
@@ -68,6 +107,10 @@ async def save_settings(request: Request):
 
     if updates.get("default_layout") not in config.CLIP_LAYOUTS:
         updates.pop("default_layout", None)
+    if "caption_style" in updates:
+        updates["caption_style"] = ass_service.resolve_preset(updates["caption_style"])
+    if updates.get("pause_removal") not in ("off", "gentle", "tight"):
+        updates.pop("pause_removal", None)
 
     export_mode = str(form.get("export_mode", "") or "")
     if export_mode in ("standard", "preview"):
