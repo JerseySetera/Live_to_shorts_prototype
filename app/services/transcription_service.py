@@ -62,6 +62,8 @@ CHUNK_SECONDS = 600
 # Each window is cut at the quietest 100 ms inside this look-ahead, so a word
 # is almost never split between two windows.
 CUT_SEARCH_SECONDS = 30
+# Speech windows decoded at once in "fast" mode.
+FAST_BATCH_SIZE = 8
 
 
 def _ffmpeg_audio_cmd(video_path: str | Path) -> list[str]:
@@ -156,6 +158,61 @@ def iter_audio_chunks(
         if proc.poll() is None:
             proc.kill()
         proc.wait()
+
+
+SPLIT_PAUSE = 0.6     # a pause this long between words ends a sentence
+SPLIT_MAX_SECONDS = 9.0
+SPLIT_MAX_WORDS = 24
+
+
+def split_into_sentences(segments: list[dict]) -> list[dict]:
+    """Break long segments into sentence-sized ones using word timings.
+
+    Fast (batched) decoding returns ~30 s blocks; clip boundaries, captions
+    and moment scoring all work per sentence, so blocks are cut at sentence
+    punctuation, natural pauses, or a length cap.
+    """
+    out: list[dict] = []
+    for segment in segments:
+        words = segment.get("words") or []
+        if len(words) < 2 or float(segment["end"]) - float(segment["start"]) <= SPLIT_MAX_SECONDS:
+            out.append(segment)
+            continue
+        current: list[dict] = []
+
+        def flush() -> None:
+            if current:
+                out.append({
+                    "start": current[0]["start"],
+                    "end": current[-1]["end"],
+                    "text": " ".join(w["word"] for w in current),
+                    "words": list(current),
+                })
+                current.clear()
+
+        for word in words:
+            if current:
+                gap = float(word["start"]) - float(current[-1]["end"])
+                too_long = float(word["end"]) - float(current[0]["start"]) > SPLIT_MAX_SECONDS
+                if gap >= SPLIT_PAUSE or too_long or len(current) >= SPLIT_MAX_WORDS:
+                    flush()
+            current.append(word)
+            if str(word["word"]).rstrip("\"')]").endswith((".", "!", "?")):
+                flush()
+        flush()
+    return out
+
+
+def batch_size_for_memory() -> int:
+    """Fewer windows at once on low-memory PCs (each adds ~60 MB)."""
+    try:
+        import psutil
+
+        if psutil.virtual_memory().available / 1024 ** 3 < 4:
+            return 4
+    except Exception:  # noqa: BLE001
+        pass
+    return FAST_BATCH_SIZE
 
 
 def chunk_seconds_for_memory() -> float:
@@ -255,7 +312,7 @@ def transcribe(
     if not info.get("available"):
         raise TranscriptionUnavailable(info.get("message", "faster-whisper is not installed."))
 
-    from faster_whisper import WhisperModel  # imported lazily on purpose
+    from faster_whisper import BatchedInferencePipeline, WhisperModel  # imported lazily on purpose
 
     settings = config.load_settings()
     model_size = settings.get("whisper_model") or "small"
@@ -291,6 +348,8 @@ def transcribe(
 
     code = language_code(language)
     word_timestamps = bool(settings.get("whisper_word_timestamps", True))
+    fast = str(settings.get("speech_mode", "fast")).lower() != "accurate"
+    pipeline = BatchedInferencePipeline(model=model) if fast else None
     segments: list[dict] = []
     parts: list[str] = []
     try:
@@ -298,13 +357,24 @@ def transcribe(
         # PyAV >= 14) and streamed in windows so RAM stays flat.
         for offset, audio in iter_audio_chunks(video_path, chunk_seconds_for_memory()):
             chunk_len = audio.size / SAMPLE_RATE
-            raw_segments, meta = model.transcribe(
-                audio,
-                language=code,
-                vad_filter=True,
-                beam_size=5,
-                word_timestamps=word_timestamps,
-            )
+            if pipeline is not None:
+                # 8 speech windows decoded together, greedy search.
+                raw_segments, meta = pipeline.transcribe(
+                    audio,
+                    language=code,
+                    vad_filter=True,
+                    beam_size=1,
+                    batch_size=batch_size_for_memory(),
+                    word_timestamps=word_timestamps,
+                )
+            else:
+                raw_segments, meta = model.transcribe(
+                    audio,
+                    language=code,
+                    vad_filter=True,
+                    beam_size=5,
+                    word_timestamps=word_timestamps,
+                )
             for seg in raw_segments:
                 text = str(seg.text or "").strip()
                 if not text:
@@ -345,9 +415,11 @@ def transcribe(
     finally:
         # Release the model (~0.5-1.5 GB) right away instead of waiting for
         # the next garbage collection while renders start.
+        del pipeline
         del model
         gc.collect()
 
+    segments = split_into_sentences(segments)
     if not segments:
         raise RuntimeError(
             "Whisper returned no speech. Check that the recording has audible audio, "

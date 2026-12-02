@@ -37,21 +37,47 @@ ACTIVE_STATUSES = [
 @router.get("/")
 def dashboard(request: Request, db: Session = Depends(get_db)):
     """Home: every live project as a card with its next step."""
+    from sqlalchemy.orm import selectinload
+
     from app.services import journey_service
 
+    # A handful of queries for all cards, not several per card.
     projects = (
         db.query(Project)
+        .options(selectinload(Project.clips), selectinload(Project.transcripts), selectinload(Project.client))
         .filter(Project.status != ProjectStatus.ARCHIVED)
         .order_by(Project.updated_at.desc())
         .limit(24)
         .all()
     )
+    ids = [p.id for p in projects]
+    delivery_counts = dict(
+        db.query(Delivery.project_id, func.count(Delivery.id))
+        .filter(Delivery.project_id.in_(ids))
+        .group_by(Delivery.project_id)
+        .all()
+    ) if ids else {}
+    active: dict[int, list] = {}
+    if ids:
+        for job in (
+            db.query(ProcessingJob)
+            .filter(
+                ProcessingJob.project_id.in_(ids),
+                ProcessingJob.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+            )
+            .order_by(ProcessingJob.created_at.asc())
+        ):
+            active.setdefault(job.project_id, []).append(job)
     cards = []
     for project in projects:
         thumb = config.THUMBNAILS_DIR / f"project_{project.id}.jpg"
         cards.append({
             "project": project,
-            "journey": journey_service.build(db, project),
+            "journey": journey_service.build(
+                db, project,
+                delivery_count=delivery_counts.get(project.id, 0),
+                active_jobs=active.get(project.id, []),
+            ),
             "thumb": int(thumb.stat().st_mtime) if thumb.exists() else 0,
         })
     # Unfinished work first, delivered projects after.

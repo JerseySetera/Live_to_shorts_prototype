@@ -35,6 +35,7 @@ TEXT_FIELDS = (
     "default_layout",
     "caption_style",
     "pause_removal",
+    "speech_mode",
 )
 
 
@@ -120,6 +121,8 @@ async def save_settings(request: Request):
         updates["caption_style"] = ass_service.resolve_preset(updates["caption_style"])
     if updates.get("pause_removal") not in ("off", "gentle", "tight"):
         updates.pop("pause_removal", None)
+    if updates.get("speech_mode") not in ("fast", "accurate"):
+        updates.pop("speech_mode", None)
 
     export_mode = str(form.get("export_mode", "") or "")
     if export_mode in ("standard", "preview"):

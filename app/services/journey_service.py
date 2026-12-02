@@ -107,7 +107,15 @@ def _running_jobs(db: Session, project_id: int) -> list[ProcessingJob]:
     )
 
 
-def build(db: Session, project: Project) -> Journey:
+def build(
+    db: Session,
+    project: Project,
+    *,
+    delivery_count: int | None = None,
+    active_jobs: list[ProcessingJob] | None = None,
+) -> Journey:
+    """``delivery_count`` / ``active_jobs`` can be passed in when building
+    many cards at once (home page) so it doesn't query per project."""
     pid = project.id
     clips = list(project.clips)
     counts = {
@@ -121,9 +129,13 @@ def build(db: Session, project: Project) -> Journey:
     }
     has_video = bool(project.source_video_path)
     has_transcript = bool(project.transcripts)
-    deliveries = db.query(Delivery.id).filter(Delivery.project_id == pid).count()
+    deliveries = (
+        delivery_count
+        if delivery_count is not None
+        else db.query(Delivery.id).filter(Delivery.project_id == pid).count()
+    )
     delivered = project.status == ProjectStatus.DELIVERED or deliveries > 0
-    jobs = _running_jobs(db, pid)
+    jobs = active_jobs if active_jobs is not None else _running_jobs(db, pid)
     finding = [j for j in jobs if j.job_type in ("transcribe", "analyze", "highlights")]
     rendering = [j for j in jobs if j.job_type == "render_clip"]
     minimum = config.MIN_DELIVERY_CLIPS

@@ -61,7 +61,6 @@ def clip_review(request: Request, project_id: int, db: Session = Depends(get_db)
     )
 
     transcript = project.transcript
-    segments = subtitle_service.load_json_segments(transcript.segments_json) if transcript else []
 
     return render(
         request,
@@ -75,7 +74,6 @@ def clip_review(request: Request, project_id: int, db: Session = Depends(get_db)
             "rejected": rejected,
             "failed": failed,
             "active_jobs": active_jobs,
-            "segments": segments,
             "transcript": transcript,
             "crops": CROPS,
             "layouts": LAYOUTS,

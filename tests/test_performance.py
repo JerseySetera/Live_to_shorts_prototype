@@ -45,8 +45,14 @@ def test_audio_chunks_cover_the_whole_recording_without_gaps(dummy_video):
     assert expected_offset == pytest.approx(60.0, abs=0.2)
 
 
-def test_transcribe_offsets_each_window(monkeypatch, tmp_path):
-    """Segments from later windows land at their real position in the stream."""
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("mode, beam, batched", [("fast", 1, True), ("accurate", 5, False)])
+def test_transcribe_offsets_each_window(monkeypatch, tmp_path, mode, beam, batched):
+    """Segments from later windows land at their real position in the stream,
+    in both speech modes (fast = batched greedy, accurate = beam search)."""
+    monkeypatch.setattr(config, "load_settings", lambda: {**config.DEFAULT_SETTINGS, "speech_mode": mode})
     sr = transcription_service.SAMPLE_RATE
 
     def fake_chunks(_path, _seconds):
@@ -75,11 +81,22 @@ def test_transcribe_offsets_each_window(monkeypatch, tmp_path):
 
         def transcribe(self, audio, language=None, **kwargs):
             calls.append(language)
+            used.append((kwargs.get("beam_size"), "batch_size" in kwargs))
             return iter([Seg(1.0, 2.0, "hello")]), Meta()
+
+    used = []
+
+    class FakeBatched:
+        def __init__(self, model):
+            self.model = model
+
+        def transcribe(self, audio, **kwargs):
+            return self.model.transcribe(audio, **kwargs)
 
     import faster_whisper
 
     monkeypatch.setattr(faster_whisper, "WhisperModel", FakeModel)
+    monkeypatch.setattr(faster_whisper, "BatchedInferencePipeline", FakeBatched)
     monkeypatch.setattr(transcription_service, "iter_audio_chunks", fake_chunks)
     monkeypatch.setattr(transcription_service, "available", lambda: {"available": True})
 
@@ -90,6 +107,7 @@ def test_transcribe_offsets_each_window(monkeypatch, tmp_path):
     assert segments[1]["words"][0]["start"] == 11.0
     # Taglish auto-detects once, then stays on the confident language
     assert calls == [None, "tl"]
+    assert used == [(beam, batched), (beam, batched)]
 
 
 # ----------------------------------------------------------------- visual ---
@@ -371,3 +389,17 @@ def test_review_video_prefers_the_proxy(fresh_db, project, tmp_path):
         assert review_video_url(project) == f"/projects/{project.id}/source-video"
     finally:
         file_service.drop_proxy(project.id)
+
+
+def test_long_fast_mode_blocks_are_split_into_sentences():
+    """Batched decoding returns ~30 s blocks; clips and captions need sentences."""
+    words, t = [], 0.0
+    for i, w in enumerate("next style guys. original 195 po. if you buy six pairs 600 lang".split()):
+        words.append({"word": w, "start": round(t, 2), "end": round(t + 0.3, 2)})
+        t += 0.35 if i != 5 else 1.5  # a long pause after "po."
+    block = {"start": 0.0, "end": words[-1]["end"] + 20, "text": "x", "words": words}
+    out = transcription_service.split_into_sentences([block])
+    assert [s["text"] for s in out] == ["next style guys.", "original 195 po.", "if you buy six pairs 600 lang"]
+    assert out[1]["start"] == words[3]["start"] and out[2]["words"][0]["word"] == "if"
+    short = {"start": 0, "end": 3, "text": "hi there", "words": words[:2]}
+    assert transcription_service.split_into_sentences([short]) == [short]

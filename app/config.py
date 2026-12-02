@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 APP_NAME = "Live Clip Studio"
-APP_VERSION = "2.1.0-beta"
+APP_VERSION = "2.2.0-beta"
 
 # ---------------------------------------------------------------- folders ----
 BASE_DIR = Path(__file__).resolve().parent.parent  # live-to-shorts/
@@ -156,6 +156,10 @@ DEFAULT_SETTINGS: dict = {
     "whisper_device": "cpu",
     "whisper_compute_type": "int8",
     "whisper_word_timestamps": True,
+    # "fast" = batched greedy decoding (~3x faster on CPU; on a real Taglish
+    # live it caught the same prices, deals and product names);
+    # "accurate" = beam search, slower.
+    "speech_mode": "fast",
     # "standard" = 1080x1920, "preview" = 540x960 (faster local drafts)
     "export_mode": "standard",
     "burn_subtitles": True,
