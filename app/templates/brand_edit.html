@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<a class="back-link" href="/brands">← Brands</a>
+<div class="page-head">
+  <div>
+    <h1>{{ brand.name }}</h1>
+    <div class="sub">This brand kit is applied to every clip of its {{ projects | length }} project{{ '' if projects | length == 1 else 's' }}.</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid grid-3" style="align-items:start">
+  <form class="card span-2" method="post" action="/brands/{{ brand.id }}" enctype="multipart/form-data">
+    <h2>Look</h2>
+    <div class="field-row">
+      <div class="field"><label for="e-name">Shop or brand name</label>
+        <input id="e-name" type="text" name="name" value="{{ brand.name }}" required></div>
+      <div class="field"><label for="e-handle">@handle (shown on every clip)</label>
+        <input id="e-handle" type="text" name="handle" value="{{ brand.handle }}" placeholder="@snowtee.live"></div>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="e-logo">Logo (PNG with transparent background works best)</label>
+        <input id="e-logo" type="file" name="logo_file" accept=".png,.jpg,.jpeg,.webp">
+        {% if brand.logo_url %}
+        <label class="check" style="border:0"><input type="checkbox" name="remove_logo"><span>Remove the current logo</span></label>
+        {% endif %}
+      </div>
+      <div class="field">
+        <label for="e-accent">Brand colour (hook and call-to-action boxes)</label>
+        <div style="display:flex; gap:10px; align-items:center">
+          <input id="e-accent" type="color" name="accent_color" value="{{ brand.accent_color or '#FFD23F' }}" style="width:56px; height:40px; padding:2px; border-radius:8px; background:var(--bg); border:1px solid var(--line)">
+          <label class="check" style="border:0; padding:0"><input type="checkbox" name="clear_accent" {% if not brand.accent_color %}checked{% endif %}><span>Use the style's own colours</span></label>
+        </div>
+      </div>
+    </div>
+    <div class="field">
+      <label for="e-preset">Caption style for this brand</label>
+      <select id="e-preset" name="caption_preset">
+        <option value="">Same as Settings</option>
+        {% for p in presets %}<option value="{{ p.key }}" {% if brand.caption_preset == p.key %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </div>
+
+    <h2 style="margin-top:22px">Next-live teaser</h2>
+    <p class="small muted" style="margin-top:0">The last 3 seconds of every clip invite viewers to your next live, where the selling happens.</p>
+    <div class="field-row">
+      <div class="field"><label for="e-sched">When you go live</label>
+        <input id="e-sched" type="text" name="live_schedule" value="{{ brand.live_schedule }}" placeholder="Mon-Sat 8PM"></div>
+      <div class="field"><label for="e-teaser">Teaser line</label>
+        <input id="e-teaser" type="text" name="teaser_text" value="{{ brand.teaser_text }}" placeholder="{{ default_teaser }}">
+        <div class="field-hint">{schedule} is replaced by your live time.</div></div>
+    </div>
+    <label class="check"><input type="checkbox" name="teaser_enabled" {% if brand.teaser_enabled %}checked{% endif %}>
+      <span><strong>Show the teaser</strong>{% if teaser_preview %}: "{{ teaser_preview }}"{% else %} (add your live time first){% endif %}</span></label>
+
+    <h2 style="margin-top:22px">Word fixes</h2>
+    <p class="small muted" style="margin-top:0">Words speech-to-text keeps getting wrong. Your product names are fixed automatically; add others here.</p>
+    <div class="field">
+      <label for="e-fixes">One per line: heard = correct</label>
+      <textarea id="e-fixes" name="word_fixes" rows="4" placeholder="Locos = Lacoste&#10;Baileese = Bailey's">{{ brand.word_fixes }}</textarea>
+    </div>
+
+    <div class="field"><label for="e-contact">Contact (only for you)</label>
+      <input id="e-contact" type="text" name="contact" value="{{ brand.contact }}"></div>
+
+    <button class="btn btn-primary" type="submit">Save brand kit</button>
+  </form>
+
+  <aside>
+    <section class="card section">
+      <h2>Preview</h2>
+      <img src="/brands/{{ brand.id }}/preview.png" alt="How this brand's clips look" width="360" height="640"
+           style="width:100%; height:auto; border-radius:10px; background:#0e0d12">
+      <p class="small faint" style="margin-bottom:0">Saved settings, on a frame from your latest video.</p>
+    </section>
+    {% if projects %}
+    <section class="card section">
+      <h2>Projects</h2>
+      {% for p in projects[:8] %}<div><a href="/projects/{{ p.id }}">{{ p.project_name }}</a> <span class="small faint">{{ p.status | project_label }}</span></div>{% endfor %}
+    </section>
+    {% endif %}
+    <form method="post" action="/brands/{{ brand.id }}/delete" data-confirm="Delete this brand? Its projects are kept, just without a brand.">
+      <button class="btn btn-ghost btn-sm">Delete brand</button>
+    </form>
+  </aside>
+</div>
+{% endblock %}

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app import config
 from app.models import Clip, ClipStatus, Delivery, Project, ProjectStatus
+from app.services import platform_service
 
 CSV_HEADERS = [
     "order",
@@ -86,6 +87,17 @@ def validate_ready(project: Project, required: int = config.MIN_DELIVERY_CLIPS) 
             + ", ".join(c.title or f"clip {c.id}" for c in missing[:5])
             + ". Re-render them first."
         )
+    from app.services import brand_service
+
+    stale = brand_service.stale_clips(project)
+    old = [c for c in clips if c.id in stale]
+    if old:
+        # The posted price must match the listing (RA 11967 / Consumer Act).
+        raise DeliveryError(
+            f"{len(old)} approved clip(s) show an old price ("
+            + ", ".join(f"{stale[c.id][0]} now {stale[c.id][1]}" for c in old[:3])
+            + "). Press 'Update old prices' in Review, then approve them again."
+        )
     return clips
 
 
@@ -143,6 +155,27 @@ def build_posting_plan(project: Project, clips: list[Clip]) -> str:
     return buffer.getvalue()
 
 
+def build_platform_plan(clips: list[Clip], key: str) -> str:
+    """posting_plan.csv for one platform: day, time, file and the exact post text."""
+    names = {c.id: f"{i:02d}_{slugify(c.title)}.mp4" for i, c in enumerate(clips, start=1)}
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(["day", "time", "file", "title", "post_text", "call_to_action"])
+    for row in platform_service.schedule(clips, key):
+        clip = row["clip"]
+        writer.writerow([row["date"].isoformat(), row["time"], f"videos/{names[clip.id]}", clip.title,
+                         platform_service.caption_for(clip, key), platform_service.adapt_cta(clip.cta, key)])
+    return "\ufeff" + buffer.getvalue()
+
+
+def platform_checklist(key: str) -> str:
+    pack = platform_service.PACKS[key]
+    lines = [f"{pack.label}: before you post", ""]
+    lines += [f"[ ] {line}" for line in pack.checklist]
+    lines += ["", f"Post up to {pack.per_day} a day. Clips work best under {pack.max_seconds} seconds."]
+    return "\n".join(lines) + "\n"
+
+
 def readme_text(project: Project, clips: list[Clip]) -> str:
     lines = [
         f"{config.APP_NAME} delivery package",
@@ -159,6 +192,8 @@ def readme_text(project: Project, clips: list[Clip]) -> str:
         "  captions/          SRT + ASS caption file per clip (when available)",
         "  clip_titles.csv    full title / hook / caption / CTA / product / score",
         "  posting_plan.csv   copy-paste captions, hashtags and CTAs per clip",
+        "  platforms/         per platform (tiktok, shopee, facebook): post schedule with",
+        "                     the right call to action, plus a before-you-post checklist",
         "  README.txt         this file",
         "",
         "Clips in order:",
@@ -204,6 +239,16 @@ def build_package(project: Project, note: str = "") -> Delivery:
                 captions = src.with_suffix(suffix)
                 if captions.exists():
                     zf.write(captions, f"captions/{stem}{suffix}")
+
+        for key in platform_service.PACKS:
+            info = zipfile.ZipInfo(f"platforms/{key}/posting_plan.csv")
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.date_time = datetime.utcnow().timetuple()[:6]
+            zf.writestr(info, build_platform_plan(clips, key))
+            info = zipfile.ZipInfo(f"platforms/{key}/CHECKLIST.txt")
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.date_time = datetime.utcnow().timetuple()[:6]
+            zf.writestr(info, platform_checklist(key))
 
         for name, body in (
             ("clip_titles.csv", build_csv(project, clips)),

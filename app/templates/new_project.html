@@ -21,15 +21,16 @@
 
   <div class="field-row">
     <div class="field">
-      <label for="np-client">Client</label>
+      <label for="np-client">Brand / shop</label>
       <select id="np-client" name="client_id">
-        <option value="">No client</option>
+        <option value="">No brand</option>
         {% for c in clients %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
       </select>
     </div>
     <div class="field">
-      <label for="np-new-client">Or a new client</label>
-      <input id="np-new-client" type="text" name="new_client_name" placeholder="Client name">
+      <label for="np-new-client">Or a new brand</label>
+      <input id="np-new-client" type="text" name="new_client_name" placeholder="Shop name">
+      <div class="field-hint">Set its logo and colours later in <a href="/brands">Brands</a>.</div>
     </div>
   </div>
 

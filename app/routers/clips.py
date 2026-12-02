@@ -15,6 +15,8 @@ from app.models import Clip, ClipStatus, JobStatus, ProcessingJob, Product, Proj
 from app.services import (
     analysis_service,
     ass_service,
+    brand_service,
+    platform_service,
     highlight_service,
     job_service,
     status_service,
@@ -88,6 +90,10 @@ def clip_review(request: Request, project_id: int, db: Session = Depends(get_db)
             "clip_max": int(config.clip_limits()[1]),
             "ready_to_render": len(selected) >= MIN_DELIVERY,
             "all_approved": bool(selected) and all(c.status == ClipStatus.APPROVED for c in selected),
+            "stale_prices": brand_service.stale_clips(project),
+            "repeats": platform_service.repeat_warnings(selected),
+            "clip_titles": {c.id: c.title for c in selected},
+            "product_prices": {p.id: p.price_text for p in project.products if p.price_text},
             "analysis": analysis_service.summary(project),
             "whisper": config.whisper_available(),
             "ollama": config.ollama_check(),
@@ -400,6 +406,32 @@ async def render_selected(request: Request, project_id: int, db: Session = Depen
     return redirect_with(
         f"/projects/{project_id}/clips",
         msg=f"Queued {len(jobs)} render job(s) (one at a time). Watch the progress bars below.",
+    )
+
+
+@router.post("/projects/{project_id}/clips/refresh-prices")
+def refresh_prices(request: Request, project_id: int, db: Session = Depends(get_db)):
+    """Price Sync: re-render every clip whose sticker shows an old price.
+
+    A re-rendered clip needs approving again (a person checks the new price).
+    """
+    project = get_project_or_404(db, project_id)
+    stale = brand_service.stale_clips(project)
+    if not stale:
+        return redirect_with(f"/projects/{project_id}/clips", msg="Every clip already shows the current price.")
+    ids = []
+    for clip in project.clips:
+        if clip.id in stale:
+            clip.status = ClipStatus.SELECTED
+            clip.updated_at = datetime.utcnow()
+            db.add(clip)
+            ids.append(clip.id)
+    db.commit()
+    job_service.enqueue_many(db, project.id, "render_clip", ids)
+    status_service.sync_status(db, project)
+    return redirect_with(
+        f"/projects/{project_id}/clips",
+        msg=f"Re-rendering {len(ids)} clip(s) with the current price. Approve them again when they're ready.",
     )
 
 

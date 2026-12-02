@@ -192,6 +192,36 @@
       {% endif %}
     </section>
 
+    <section class="card section" id="overnight">
+      <h2>Overnight mode</h2>
+      <p class="small muted" style="margin-top:0">Save your live recording into one folder (OBS can do it for you) and
+        leave the app open. Each new video is clipped by itself: Find clips runs and the best clips are rendered,
+        ready for you to approve in the morning.</p>
+      <form method="post" action="/settings/overnight">
+        <div class="field"><label for="on-folder">Watch this folder</label>
+          <input id="on-folder" type="text" name="overnight_folder" value="{{ settings.overnight_folder }}" placeholder="C:\Users\you\Videos\Lives"></div>
+        <div class="field-row">
+          <div class="field"><label for="on-platform">Platform</label>
+            <select id="on-platform" name="overnight_platform">{% for p in platforms %}<option {% if settings.overnight_platform == p %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="on-brand">Brand</label>
+            <select id="on-brand" name="overnight_brand_id"><option value="">No brand</option>
+              {% for id, name in brands %}<option value="{{ id }}" {% if settings.overnight_brand_id == id | string %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+        </div>
+        <label class="check"><input type="checkbox" name="overnight_render" {% if settings.overnight_render %}checked{% endif %}><span>Also render the best clips (uses the laptop for a while)</span></label>
+        <label class="check"><input type="checkbox" name="overnight_rights" {% if settings.overnight_enabled %}checked{% endif %}><span>The videos I put in this folder are my own lives, or I have permission to clip them</span></label>
+        <label class="check"><input type="checkbox" name="overnight_enabled" {% if settings.overnight_enabled %}checked{% endif %}><span><strong>Turn on overnight mode</strong>
+          {% if overnight.enabled %}<span class="pill pill-ok">on</span>{% if not overnight.exists %} <span class="pill pill-warn">folder missing</span>{% endif %}{% endif %}</span></label>
+        <button class="btn">Save overnight mode</button>
+      </form>
+    </section>
+
+    <section class="card section" id="brands-link">
+      <h2>Brands</h2>
+      <p class="small muted" style="margin-top:0">Your shop's @handle, logo, colour, caption style and "LIVE ulit" teaser,
+        applied to every clip. Add one per seller if you clip for several shops.</p>
+      <a class="btn btn-block" href="/brands">Set up brands</a>
+    </section>
+
     <section class="card section" id="feedback">
       <h2>Problem or idea?</h2>
       <p class="small muted" style="margin-top:0">

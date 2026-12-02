@@ -35,7 +35,7 @@ ACTIVE_STATUSES = [
 
 
 @router.get("/")
-def dashboard(request: Request, db: Session = Depends(get_db)):
+def dashboard(request: Request, brand: int | None = None, db: Session = Depends(get_db)):
     """Home: every live project as a card with its next step."""
     from sqlalchemy.orm import selectinload
 
@@ -46,11 +46,15 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         db.query(Project)
         .options(selectinload(Project.clips), selectinload(Project.transcripts), selectinload(Project.client))
         .filter(Project.status != ProjectStatus.ARCHIVED)
+        .filter(Project.client_id == brand if brand else True)
         .order_by(Project.updated_at.desc())
         .limit(24)
         .all()
     )
     ids = [p.id for p in projects]
+    from app.models import Client
+
+    brands = db.query(Client).order_by(Client.name.asc()).all()
     delivery_counts = dict(
         db.query(Delivery.project_id, func.count(Delivery.id))
         .filter(Delivery.project_id.in_(ids))
@@ -108,6 +112,8 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         {
             "page_title": "Projects",
             "cards": cards,
+            "brands": brands,
+            "current_brand": brand,
             "running": running,
             "recent_deliveries": recent_deliveries,
         },

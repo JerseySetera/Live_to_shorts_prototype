@@ -11,6 +11,15 @@
 {% endblock %}
 
 {% block content %}
+{% if brands | length > 1 %}
+<nav class="tabs" aria-label="Filter by brand" style="max-width:100%; overflow-x:auto; justify-content:flex-start">
+  <a class="tab {{ 'active' if not current_brand }}" href="/" style="flex:0 0 auto">All brands</a>
+  {% for b in brands %}
+  <a class="tab {{ 'active' if current_brand == b.id }}" href="/?brand={{ b.id }}" style="flex:0 0 auto">{{ b.name }}</a>
+  {% endfor %}
+  <a class="tab" href="/brands" style="flex:0 0 auto; margin-left:auto">Manage brands</a>
+</nav>
+{% endif %}
 {% if running %}
 <div class="note section">
   Working now: {% for r in running %}<a href="/projects/{{ r.project_id }}">{{ r.project }}</a> · {{ r.label }} {{ r.progress }}%{{ '; ' if not loop.last }}{% endfor %}
@@ -30,7 +39,7 @@
     <div class="body">
       <h3><a href="/projects/{{ p.id }}">{{ p.project_name }}</a></h3>
       <div class="meta">
-        {{ p.client.name if p.client else 'No client' }} · {{ p.platform }}
+        {{ p.client.name if p.client else 'No brand' }} · {{ p.platform }}
         {% if p.source_duration %} · {{ p.source_duration | fmt_duration }}{% endif %}
       </div>
       <div class="mini-track" aria-label="Progress: {{ card.journey.current.title if card.journey.current else 'done' }}">

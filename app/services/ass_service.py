@@ -156,6 +156,32 @@ CTA_MARGIN_V = 440      # just above the description/caption overlay
 SIDE_L, SIDE_R = 70, 170  # extra room on the right for the app's buttons
 
 
+def _ink_for(hex_rgb: str) -> str:
+    """Dark or white text, whichever reads better on this box colour."""
+    value = hex_rgb.lstrip("#")
+    r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
+    luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return "#111111" if luminance > 150 else "#FFFFFF"
+
+
+def with_accent(preset: dict, accent: str) -> dict:
+    """The brand colour on the hook and CTA boxes (only where the style has a
+    box: outline-only styles keep their look)."""
+    if not accent:
+        return preset
+    out = {key: dict(value) if isinstance(value, dict) else value for key, value in preset.items()}
+    for element in ("hook", "cta"):
+        spec = out[element]
+        if spec.get("box"):
+            spec["box_color"] = accent
+            spec["color"] = _ink_for(accent)
+            spec.pop("box_alpha", None)
+    return out
+
+
+TEASER_SECONDS = 3.0
+
+
 def resolve_preset(name: str | None) -> str:
     name = str(name or "").strip().lower()
     if name in PRESETS:
@@ -353,6 +379,8 @@ def build_clip_ass(
     height: int = 1920,
     hook_font_size: int | None = None,
     preview: bool = False,
+    teaser: str = "",
+    accent: str = "",
 ) -> str:
     """Return the ASS document for one rendered clip.
 
@@ -362,7 +390,7 @@ def build_clip_ass(
     ``width``/``height`` are accepted for compatibility; the document is
     always laid out on the 1080x1920 canvas and libass scales it.
     """
-    preset = PRESETS[resolve_preset(style)]
+    preset = with_accent(PRESETS[resolve_preset(style)], accent)
     duration = max(0.1, float(duration or 0.1))
     settings = config.load_settings()
     # The Settings font sizes act as a scale on top of the preset.
@@ -391,6 +419,8 @@ def build_clip_ass(
                     margin_l=SIDE_L, margin_r=SIDE_R, margin_v=BADGE_Y),
         _style_line("CTA", cta_spec, scale=1.0, alignment=2,
                     margin_l=SIDE_L + 20, margin_r=SIDE_R, margin_v=CTA_MARGIN_V),
+        _style_line("Teaser", {**hk, "size": int(hk["size"] * 0.9)}, scale=hook_scale, alignment=8,
+                    margin_l=SIDE_L + 20, margin_r=SIDE_R, margin_v=HOOK_TOP),
         f"Style: Mark,Segoe UI Semibold,30,{ass_color('#FFFFFF', 0x40)},{WHITE},"
         f"{ass_color('#000000', 0x80)},{DARK_HALO},0,0,0,0,100,100,1,0,1,2,0,9,40,40,60,1",
         "",
@@ -474,6 +504,15 @@ def build_clip_ass(
             anim += "\\t(1500,1750,\\fscx106\\fscy106)\\t(1750,2000,\\fscx100\\fscy100)"
         event(cta_start, duration, "CTA", "{" + anim + "}" + cta_text, layer=2)
 
+    # ------------------------------------------- next-live teaser (end) --
+    # Clips are discovery: the last seconds send viewers to the next live.
+    teaser_text = _prep(teaser, hk)
+    if teaser_text and not preview and duration >= 8.0:
+        start = max(duration * 0.6, duration - TEASER_SECONDS)
+        anim = "{\\fad(200,0)\\fscx85\\fscy85\\t(0,180,\\fscx100\\fscy100)" + (
+            f"\\blur{hk['blur']}" if hk.get("blur") else "") + "}"
+        event(start, duration, "Teaser", anim + teaser_text, layer=2)
+
     # --------------------------------------------------------- watermark --
     mark = escape_text(watermark)
     if mark:
@@ -487,7 +526,15 @@ PREVIEW_WORDS = [("Ang", 0.0, 0.3), ("ganda", 0.3, 0.9), ("nito,", 0.9, 1.3),
 PREVIEW_AT = 0.6  # "ganda" is the active word at this instant
 
 
-def render_style_preview(preset: str, out_png: Path, background: Path | None = None) -> Path:
+def render_style_preview(
+    preset: str,
+    out_png: Path,
+    background: Path | None = None,
+    *,
+    accent: str = "",
+    handle: str = "",
+    logo: Path | None = None,
+) -> Path:
     """One 360x640 PNG of a preset over a real frame (or a neutral gradient).
 
     Uses the exact libass path the renderer uses, so what the operator picks
@@ -505,8 +552,13 @@ def render_style_preview(preset: str, out_png: Path, background: Path | None = N
     document = build_clip_ass(
         segments, 3.0, hook="Next style: buy 6 for 600!", price_badge="₱600",
         offer_text="Buy 6 pairs", cta="Comment MINE + your size", style=preset, preview=True,
+        accent=accent, watermark=handle,
     )
     (work / ass_name).write_text(document, encoding="utf-8")
+    logo_name = None
+    if logo is not None and Path(logo).exists():
+        logo_name = f"preview_logo{Path(logo).suffix.lower()}"
+        (work / logo_name).write_bytes(Path(logo).read_bytes())
     ffmpeg = config.find_binary("ffmpeg") or "ffmpeg"
     scale = (f"scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=increase,"
              f"crop={CANVAS_W}:{CANVAS_H},setsar=1")
@@ -514,13 +566,22 @@ def render_style_preview(preset: str, out_png: Path, background: Path | None = N
         inputs = ["-loop", "1", "-t", "1", "-i", str(background)]
     else:
         inputs = ["-f", "lavfi", "-i", f"gradients=s={CANVAS_W}x{CANVAS_H}:c0=0x3a4a5c:c1=0x8a6f5a:d=1"]
+    if logo_name:
+        from app.services.video_service import _logo_overlay
+
+        logo_src, logo_over = _logo_overlay(logo_name, CANVAS_W)
+        vf = (f"[in]{scale},setpts=PTS+{PREVIEW_AT}/TB[base];{logo_src};"
+              f"[base][lg]{logo_over},ass={ass_name},scale=360:640[out]")
+    else:
+        vf = f"{scale},setpts=PTS+{PREVIEW_AT}/TB,ass={ass_name},scale=360:640"
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *inputs,
-           "-vf", f"{scale},setpts=PTS+{PREVIEW_AT}/TB,ass={ass_name},scale=360:640",
-           "-frames:v", "1", out_png.name]
+           "-vf", vf, "-frames:v", "1", out_png.name]
     try:
         result = subprocess.run(cmd, cwd=str(work), capture_output=True, timeout=60)
     finally:
         (work / ass_name).unlink(missing_ok=True)
+        if logo_name:
+            (work / logo_name).unlink(missing_ok=True)
     if result.returncode != 0 or not out_png.exists():
         raise RuntimeError((result.stderr or b"").decode(errors="replace")[-300:] or "preview failed")
     return out_png
@@ -539,6 +600,8 @@ def write_clip_ass(
     style: str = DEFAULT_PRESET,
     width: int = 1080,
     height: int = 1920,
+    teaser: str = "",
+    accent: str = "",
 ) -> Path:
     """Write ``clip.ass`` next to the render (FFmpeg runs with this cwd)."""
     path = Path(clip_dir) / "clip.ass"
@@ -553,6 +616,8 @@ def write_clip_ass(
         style=style,
         width=width,
         height=height,
+        teaser=teaser,
+        accent=accent,
     )
     file_service.write_text(path, document)
     return path

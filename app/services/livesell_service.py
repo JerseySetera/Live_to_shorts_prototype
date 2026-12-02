@@ -30,6 +30,7 @@ from typing import Iterable
 import numpy as np
 
 from app import config
+from app.services import platform_service
 
 # ------------------------------------------------------------------ cues -----
 # (regex, weight). Case-insensitive, English + Tagalog/Taglish.
@@ -727,9 +728,11 @@ def find_candidates(
         matches = match_products(clip_text, products, start, end)
         product = matches[0]["product"] if matches else None
         product_name = str(getattr(product, "name", "") or "") if product else ""
-        price = extract_price(clip_text)
-        if not price and product is not None:
-            price = str(getattr(product, "price_text", "") or "").strip()
+        # The product list's price is the listing price (what the law says a
+        # shown price must match); the spoken price is only a fallback.
+        price = str(getattr(product, "price_text", "") or "").strip() if product is not None else ""
+        if not price:
+            price = extract_price(clip_text)
         offer = extract_offer(clip_text)
 
         # --- live-selling story: hook early, payoff later -----------------
@@ -782,7 +785,8 @@ def find_candidates(
         product_name = item["product_name"]
         product = item["product"]
         price, offer, cues, parts = item["price"], item["offer"], item["cues"], item["parts"]
-        cta = CATEGORY_CTA.get(category, "Comment MINE to reserve yours")
+        cta = platform_service.category_cta(
+            category, platform_service.pack_key(platform), CATEGORY_CTA.get(category, "Comment MINE to reserve yours"))
         breakdown = {
             "peak": round(item["score"] / 100.0, 3),
             "cues": round(parts["text"], 3),

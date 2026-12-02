@@ -149,6 +149,29 @@
   {% endif %}
 </div>
 
+<h2 class="section-title" id="what-sells">What sells</h2>
+{% if not sells.tracked %}
+<div class="empty section">Log views, orders and sales on a project's <strong>Clip results</strong> page.
+  After a few lives this shows which kinds of moments, platforms and clip lengths bring orders.</div>
+{% else %}
+<p class="small muted" style="margin-top:-4px">From {{ sells.tracked }} logged post{{ '' if sells.tracked == 1 else 's' }}:
+  {{ sells.orders }} orders, ₱{{ '{:,.0f}'.format(sells.sales) }} in sales. Best first.</p>
+<div class="grid grid-3 section" style="align-items:start">
+  {% for title, rows in (('Kind of moment', sells.category), ('Platform', sells.platform), ('Clip length', sells.length)) %}
+  <section class="card">
+    <h2>{{ title }}</h2>
+    <table>
+      <thead><tr><th></th><th class="num">Sales / clip</th><th class="num">Orders / clip</th></tr></thead>
+      <tbody>{% for r in rows %}
+        <tr><td>{{ r.name }} <span class="faint small">· {{ r.clips }}</span></td>
+          <td class="num">₱{{ '{:,.0f}'.format(r.sales_per_clip) }}</td><td class="num">{{ r.orders_per_clip }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </section>
+  {% endfor %}
+</div>
+{% endif %}
+
 <div class="note">
   <strong>How these numbers are computed:</strong> revenue counts the package price of
   <em>delivered</em> projects only; expenses are exactly what you entered; production time is the sum of

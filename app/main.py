@@ -20,6 +20,8 @@ from app import config
 from app.database import init_db, SessionLocal
 from app.routers import (
     analytics,
+    brands,
+    insights,
     clips,
     dashboard,
     deliveries,
@@ -29,7 +31,7 @@ from app.routers import (
     support,
     uploads,
 )
-from app.services import job_service
+from app.services import job_service, share_service, watch_service
 
 _LOG_FORMAT = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
 logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT, datefmt="%H:%M:%S")
@@ -91,6 +93,9 @@ async def lifespan(app: FastAPI):
         worker = job_service.JobWorker(poll_interval=1.0)
         worker.start()
         app.state.worker = worker
+        watcher = watch_service.FolderWatcher()
+        watcher.start()
+        app.state.watcher = watcher
 
     logger.info("=" * 68)
     logger.info(" %s v%s - local prototype", config.APP_NAME, config.APP_VERSION)
@@ -108,10 +113,13 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        if getattr(app.state, "watcher", None) is not None:
+            app.state.watcher.stop()
         if worker is not None:
             logger.info("Shutting down: stopping the background job worker...")
             worker.stop()
             worker.join(timeout=10)
+        share_service.stop()
         logger.info("Shutdown complete. All data is stored in %s", config.DATA_DIR)
 
 
@@ -136,6 +144,8 @@ def create_app() -> FastAPI:
     app.include_router(analytics.router)
     app.include_router(settings.router)
     app.include_router(support.router)
+    app.include_router(brands.router)
+    app.include_router(insights.router)
 
     # ---------------------------------------------------------- media files --
     @app.get("/media/{file_path:path}", include_in_schema=False)

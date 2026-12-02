@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 APP_NAME = "Live Clip Studio"
-APP_VERSION = "2.2.0-beta"
+APP_VERSION = "2.3.0-beta"
 
 # ---------------------------------------------------------------- folders ----
 BASE_DIR = Path(__file__).resolve().parent.parent  # live-to-shorts/
@@ -72,6 +72,7 @@ ANALYSIS_DIR = DATA_DIR / "analysis"
 # Small H.264 review copies of the source (written during analysis) so the
 # browser never has to decode a 4K / HEVC original.
 PROXIES_DIR = DATA_DIR / "proxies"
+BRANDS_DIR = DATA_DIR / "brands"  # brand logos
 
 TEMPLATES_DIR = APP_DIR / "templates"
 STATIC_DIR = APP_DIR / "static"
@@ -195,6 +196,12 @@ DEFAULT_SETTINGS: dict = {
     # Use the GPU video decoder (NVIDIA CUDA) for analysis when present; the
     # app falls back to the CPU automatically if it fails.
     "hardware_decode": True,
+    # --- overnight mode (watch folder) ---------------------------------------
+    "overnight_enabled": False,
+    "overnight_folder": "",
+    "overnight_render": True,
+    "overnight_platform": "TikTok Live",
+    "overnight_brand_id": "",
 }
 
 _settings_lock = threading.Lock()
@@ -220,6 +227,7 @@ def create_directories() -> None:
         ANALYSIS_DIR,
         PROXIES_DIR,
         LOGS_DIR,
+        BRANDS_DIR,
     ):
         folder.mkdir(parents=True, exist_ok=True)
 

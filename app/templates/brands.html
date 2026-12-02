@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<a class="back-link" href="/settings">← Settings</a>
+<div class="page-head">
+  <div>
+    <h1>Brands</h1>
+    <div class="sub">One brand kit per shop: @handle, logo, colour, caption style and "LIVE ulit" teaser.
+      Every project of that brand uses it. Handy if you clip for several sellers.</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid grid-3" style="align-items:start">
+  <div class="span-2">
+    {% if brands %}
+    <div class="project-grid">
+      {% for b in brands %}
+      <a class="card" href="/brands/{{ b.id }}" style="display:flex; gap:14px; align-items:center; color:var(--text)">
+        {% if b.logo_url %}
+        <img src="{{ b.logo_url }}" alt="" width="52" height="52" style="border-radius:10px; object-fit:contain; background:var(--surface-2)">
+        {% else %}
+        <span style="width:52px; height:52px; border-radius:10px; display:grid; place-items:center; font:600 1.3rem var(--font-display);
+          background:{{ b.accent_color or 'var(--surface-3)' }}; color:#fff">{{ b.name[:1] | upper }}</span>
+        {% endif %}
+        <span style="min-width:0">
+          <strong style="font:600 1.08rem/1.2 var(--font-display); display:block">{{ b.name }}</strong>
+          <span class="small muted">{{ b.handle or 'No @handle yet' }} · {{ counts.get(b.id, 0) }} project{{ '' if counts.get(b.id, 0) == 1 else 's' }}</span>
+          {% if b.live_schedule %}<span class="small faint" style="display:block">Live {{ b.live_schedule }}</span>{% endif %}
+        </span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty"><strong>No brands yet</strong>Add the shop you clip for. Its look is applied to every clip automatically.</div>
+    {% endif %}
+  </div>
+
+  <form class="card" method="post" action="/brands">
+    <h2>Add a brand</h2>
+    <div class="field"><label for="b-name">Shop or brand name</label>
+      <input id="b-name" type="text" name="name" required placeholder="e.g. Snowtee Sneakers"></div>
+    <div class="field"><label for="b-handle">@handle</label>
+      <input id="b-handle" type="text" name="handle" placeholder="@snowtee.live"></div>
+    <button class="btn btn-primary btn-block" type="submit">Add brand</button>
+  </form>
+</div>
+{% endblock %}

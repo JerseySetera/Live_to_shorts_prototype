@@ -34,6 +34,7 @@ from app.models import (
 from app.services import (
     analysis_service,
     ass_service,
+    brand_service,
     packaging_service,
     pause_service,
     status_service,
@@ -239,6 +240,8 @@ def _handle_transcribe(job: ProcessingJob, db: Session, progress: Callable[[floa
         progress_cb=progress,
         project_id=project.id,
         duration=float(project.source_duration or 0.0),
+        # product and brand names help it hear "Lacoste", not "Locos"
+        hotwords=brand_service.hotwords(project),
     )
     _save_transcript(db, project, text, segments, srt_path, origin="whisper")
 
@@ -290,6 +293,9 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
     out_duration = pause_service.kept_duration(keep, clip.duration)
     # captions move onto the shortened timeline
     segments = pause_service.remap_segments(spoken, keep) if clip.subtitle_enabled else []
+    # correct product names in the burned-in captions
+    segments = brand_service.fix_segments(segments, project)
+    brand = brand_service.brand_for(project)
 
     # SRT is written for the delivery package, even when ASS does the burn-in.
     subtitle_service.write_clip_subtitles(clip_dir, segments, out_duration)
@@ -321,15 +327,18 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
     width = out_w
     height = out_h
     ass_path = None
-    if burn or add_hook or clip.price_text or clip.offer_text or clip.cta or settings.get("watermark_text"):
+    # Price Sync: the product list's current price wins over the spoken one.
+    price_now = brand_service.current_price(clip, product)
+    teaser = brand.teaser if clip.subtitle_enabled else ""
+    watermark = brand.handle or str(settings.get("watermark_text", "") or "")
+    if burn or add_hook or price_now or clip.offer_text or clip.cta or watermark or teaser:
         show_captions = segments if burn else []
         show_hook = clip.hook if add_hook else ""
         badge = ""
         if settings.get("price_badge_enabled", True):
-            badge = clip.price_text or clip.badge_text
+            badge = price_now or clip.badge_text
         offer = clip.offer_text if settings.get("price_badge_enabled", True) else ""
         cta = clip.cta if settings.get("cta_banner_enabled", True) else ""
-        watermark = str(settings.get("watermark_text", "") or "")
         ass_path = ass_service.write_clip_ass(
             clip_dir,
             show_captions,
@@ -339,10 +348,21 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
             offer_text=offer,
             cta=cta,
             watermark=watermark,
-            style=ass_service.resolve_preset(clip.caption_preset or settings.get("caption_style")),
+            style=ass_service.resolve_preset(
+                clip.caption_preset or brand.caption_preset or settings.get("caption_style")
+            ),
             width=width,
             height=height,
+            teaser=teaser,
+            accent=brand.accent,
         )
+    logo = None
+    if brand.logo_path and Path(brand.logo_path).exists():
+        logo = clip_dir / ("logo" + Path(brand.logo_path).suffix.lower())
+        try:
+            logo.write_bytes(Path(brand.logo_path).read_bytes())
+        except OSError:
+            logo = None
 
     output = clip_dir / "clip.mp4"
     video_service.render_clip(
@@ -365,11 +385,13 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
         add_hook=add_hook,
         progress_cb=progress,
         keep_ranges=keep,
+        logo_image=logo,
     )
 
     # re-generated footage always goes back to human review
     clip.output_path = str(output)
     clip.rendered_duration = round(out_duration, 3)
+    clip.rendered_price = price_now if settings.get("price_badge_enabled", True) else ""
     clip.status = ClipStatus.RENDERED
     clip.last_error = ""
     clip.updated_at = datetime.utcnow()
@@ -489,7 +511,14 @@ def _chain_next(db: Session, job: ProcessingJob) -> None:
     except ValueError:
         payload = {}
     if job.job_type == JobType.TRANSCRIBE and payload.get("then_analyze"):
-        enqueue(db, job.project_id, JobType.ANALYZE, payload={"use_llm": True})
+        enqueue(db, job.project_id, JobType.ANALYZE,
+                payload={"use_llm": True, "then_render": bool(payload.get("then_render"))})
+    elif job.job_type == JobType.ANALYZE and payload.get("then_render"):
+        from app.services import watch_service  # overnight mode: pick the best clips and render them
+
+        project = db.get(Project, job.project_id)
+        if project is not None:
+            watch_service.pick_and_render(db, project)
 
 
 def _record_cancel(db: Session, job_id: int) -> None:

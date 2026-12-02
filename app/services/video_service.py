@@ -260,6 +260,22 @@ def _subtitle_filters(
     return filters
 
 
+def _logo_overlay(logo_name: str | None, width: int) -> tuple[str, str]:
+    """(source chain, overlay) for the brand logo, top-right, or ('', '').
+
+    The logo is loaded with the ``movie`` source by relative file name (FFmpeg
+    runs inside the clip folder), so no extra input or Windows path escaping.
+    """
+    if not logo_name:
+        return "", ""
+    logo_w = max(40, int(width * 0.13))
+    margin = max(12, int(width * 0.037))
+    top = max(30, int(width * 0.13))
+    source = f"movie={logo_name},scale={logo_w}:-1,format=rgba[lg]"
+    overlay = f"overlay=W-w-{margin}:{top}"
+    return source, overlay
+
+
 def _split_filter_complex(
     *,
     width: int,
@@ -267,10 +283,22 @@ def _split_filter_complex(
     fps: int,
     extras: list[str],
     cut: str = "",
+    logo_name: str | None = None,
 ) -> str:
     """Seller on top, product card below. Used only when an image is supplied."""
     top_h = max(2, int(round(height * 0.62 / 2.0)) * 2)
     bottom_h = max(2, height - top_h)
+    logo_src, logo_overlay = _logo_overlay(logo_name, width)
+    if logo_src:
+        tail = ",".join([logo_overlay] + extras)
+        return (
+            f"[0:v]{cut}scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={width}:{top_h},setsar=1[top];"
+            f"[1:v]scale={width}:{bottom_h}:force_original_aspect_ratio=decrease:flags=lanczos,"
+            f"pad={width}:{bottom_h}:(ow-iw)/2:(oh-ih)/2:color=0x101010,setsar=1[bot];"
+            f"[top][bot]vstack=inputs=2,fps={fps}[base];{logo_src};"
+            f"[base][lg]{tail}[vout]"
+        )
     tail = ",".join(["fps=%d" % fps] + extras)
     return (
         f"[0:v]{cut}scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
@@ -306,6 +334,7 @@ def build_render_command(
     product_image: str | None = None,
     threads: int | None = None,
     keep_ranges: list[tuple[float, float]] | None = None,
+    logo_name: str | None = None,
 ) -> list[str]:
     """Build the FFmpeg argv used to render one vertical clip (pure function).
 
@@ -366,7 +395,8 @@ def build_render_command(
     if use_complex:
         # Input seek so the still image can start at 0 and loop for the clip.
         cmd += ["-ss", f"{start:.3f}", "-i", str(source), "-loop", "1", "-i", str(product_image)]
-        graph = _split_filter_complex(width=width, height=height, fps=fps, extras=extras, cut=cut_video)
+        graph = _split_filter_complex(width=width, height=height, fps=fps, extras=extras,
+                                      cut=cut_video, logo_name=logo_name)
         cmd += ["-filter_complex", graph, "-map", "[vout]", "-t", f"{out_duration:.3f}"]
     else:
         # Input seeking (-ss before -i): FFmpeg jumps to the nearest keyframe
@@ -383,7 +413,13 @@ def build_render_command(
             "-map", "0:v:0?",
         ]
         chain = _video_chain(layout, width, height, frac)
-        vf = cut_video + ",".join([chain, f"fps={fps}"] + extras)
+        logo_src, logo_overlay = _logo_overlay(logo_name, width)
+        if logo_src:
+            # brand logo sits under the captions, above the video
+            vf = (f"[in]{cut_video}{chain},fps={fps}[base];{logo_src};"
+                  f"[base][lg]" + ",".join([logo_overlay] + extras) + "[out]")
+        else:
+            vf = cut_video + ",".join([chain, f"fps={fps}"] + extras)
         cmd += ["-vf", vf]
 
     if audio:
@@ -429,6 +465,7 @@ def render_clip(
     add_hook: bool = True,
     progress_cb: Callable[[float], None] | None = None,
     keep_ranges: list[tuple[float, float]] | None = None,
+    logo_image: Path | None = None,
 ) -> Path:
     """Render one vertical clip, reporting progress 0.0 -> 1.0.
 
@@ -491,6 +528,7 @@ def render_clip(
         progress=True,
         threads=config.worker_threads(),
         keep_ranges=keep_ranges,
+        logo_name=Path(logo_image).name if logo_image and Path(logo_image).exists() else None,
     )
 
     total = max(0.1, float(end) - float(start))

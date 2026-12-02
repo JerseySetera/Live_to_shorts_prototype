@@ -131,6 +131,7 @@ templates.env.filters.update(
     {
         "fmt_duration": fmt_duration,
         "fmt_timestamp": fmt_timestamp,
+        "mmss": lambda t: f"{int(t or 0) // 60}:{int(t or 0) % 60:02d}",
         "fmt_money": fmt_money,
         "fmt_bytes": fmt_bytes,
         "fmt_date": fmt_date,

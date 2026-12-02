@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app import config
 from app.models import Clip, ClipStatus, Project
 from app.services import (
+    brand_service,
     chat_service,
     file_service,
     highlight_service,
@@ -386,6 +387,8 @@ def analyze_project(
     segments = subtitle_service.load_json_segments(transcript.segments_json)
     if not segments:
         raise AnalysisError("The stored transcript has no timestamped segments.")
+    # Titles, hooks and evidence use the corrected product names.
+    segments = brand_service.fix_segments(segments, project)
 
     duration = float(project.source_duration or 0.0) or max(
         (float(s.get("end", 0.0)) for s in segments), default=0.0

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<a class="back-link" href="/projects/{{ project.id }}">← {{ project.project_name }}</a>
+<div class="page-head">
+  <div>
+    <h1>Clip results</h1>
+    <div class="sub">A few days after posting, copy each clip's views, orders and sales from the platform's
+      analytics. You'll see which clips pay for themselves and which kinds of moments sell best.</div>
+  </div>
+  <a class="btn" href="/analytics#what-sells">What sells, all lives</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid grid-4 section">
+  <div class="stat accent"><div class="stat-label">Sales from clips</div><div class="stat-value">₱{{ '{:,.0f}'.format(totals.sales) }}</div>
+    <div class="stat-note">{{ totals.orders }} order{{ '' if totals.orders == 1 else 's' }}</div></div>
+  <div class="stat"><div class="stat-label">Views</div><div class="stat-value">{{ '{:,}'.format(totals.views) }}</div>
+    <div class="stat-note">{% if totals.orders_per_1k is not none %}{{ totals.orders_per_1k }} orders per 1,000 views{% else %}none logged yet{% endif %}</div></div>
+  <div class="stat {{ 'ok' if totals.return_per_peso and totals.return_per_peso >= 1 }}"><div class="stat-label">Return per ₱1 spent</div>
+    <div class="stat-value">{{ '₱' ~ totals.return_per_peso if totals.return_per_peso else '–' }}</div>
+    <div class="stat-note">against ₱{{ '{:,.0f}'.format(totals.cost) }} for this live's clips</div></div>
+  <div class="stat"><div class="stat-label">Clips tracked</div><div class="stat-value">{{ totals.clips }}</div>
+    <div class="stat-note">{% for name, p in totals.by_platform.items() %}{{ name }}: ₱{{ '{:,.0f}'.format(p.sales) }}{{ ', ' if not loop.last }}{% endfor %}</div></div>
+</div>
+
+<nav class="tabs" aria-label="Platform" style="justify-content:flex-start">
+  {% for k, p in packs.items() %}
+  <a class="tab {{ 'active' if p.key == pack.key }}" href="/projects/{{ project.id }}/results?platform={{ k }}">{{ p.label }}</a>
+  {% endfor %}
+</nav>
+
+{% if not clips %}
+<div class="empty">Approve clips in <a href="/projects/{{ project.id }}/clips">Review</a>, post them, then log how they did here.</div>
+{% else %}
+<form class="card section" method="post" action="/projects/{{ project.id }}/results">
+  <input type="hidden" name="platform" value="{{ pack.key }}">
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Clip</th><th>Posted</th><th class="num">Views</th><th class="num">Orders</th><th class="num">Sales (₱)</th></tr></thead>
+      <tbody>
+      {% for c in clips %}
+      {% set r = (results.get(c.id) or {}).get(pack.key) %}
+      <tr>
+        <td><strong>{{ c.title }}</strong><div class="small faint">{{ c.category }}{% if c.product_name %} · {{ c.product_name }}{% endif %}</div></td>
+        <td><input type="date" name="c{{ c.id }}_posted" value="{{ r.posted_on.strftime('%Y-%m-%d') if r and r.posted_on else '' }}" aria-label="Posted on"></td>
+        <td class="num"><input type="text" inputmode="numeric" name="c{{ c.id }}_views" value="{{ r.views if r else '' }}" placeholder="12k" style="width:90px; text-align:right" aria-label="Views"></td>
+        <td class="num"><input type="text" inputmode="numeric" name="c{{ c.id }}_orders" value="{{ r.orders if r else '' }}" placeholder="0" style="width:70px; text-align:right" aria-label="Orders"></td>
+        <td class="num"><input type="text" inputmode="decimal" name="c{{ c.id }}_sales" value="{{ '%.0f' % r.sales if r else '' }}" placeholder="0" style="width:100px; text-align:right" aria-label="Sales in pesos"></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <button class="btn btn-primary" style="margin-top:12px">Save {{ pack.label }} results</button>
+  <span class="small faint" style="margin-left:10px">You can type 12k or 1.2m for views.</span>
+</form>
+{% endif %}
+{% endblock %}

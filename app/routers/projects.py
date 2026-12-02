@@ -25,7 +25,14 @@ from app.models import (
     Transcript,
 )
 from app.schemas import ProjectIn, StatusChange, allowed_next_statuses
-from app.services import analysis_service, chat_service, file_service, journey_service, status_service
+from app.services import (
+    analysis_service,
+    brand_service,
+    chat_service,
+    file_service,
+    journey_service,
+    status_service,
+)
 
 router = APIRouter()
 
@@ -398,6 +405,14 @@ async def update_product(request: Request, project_id: int, product_id: int, db:
     await _save_product_image(project, product, upload)
     db.add(product)
     db.commit()
+    db.refresh(project)
+    stale = [cid for cid, _ in brand_service.stale_clips(project).items()]
+    if stale:
+        return redirect_with(
+            f"/projects/{project_id}/clips",
+            msg=f"Product updated: {product.name}. {len(stale)} clip(s) still show the old price; "
+            "press 'Update old prices'.",
+        )
     return redirect_with(
         f"/projects/{project_id}#products", msg=f"Product updated: {product.name}."
     )

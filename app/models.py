@@ -131,12 +131,28 @@ class Client(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     contact: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    # --- brand kit (a client is the seller's shop / brand) ------------------
+    handle: Mapped[str] = mapped_column(String(80), default="", nullable=False)  # @shop
+    logo_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    accent_color: Mapped[str] = mapped_column(String(9), default="", nullable=False)  # #RRGGBB
+    caption_preset: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    live_schedule: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    teaser_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    teaser_text: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    # "Locos=Lacoste, Baileese=Bailey's": words speech-to-text keeps mishearing.
+    word_fixes: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
     # Projects survive a client delete: the FK is ON DELETE SET NULL, so the
     # ORM must not cascade-delete them (only DB-level NULL-ing applies).
     projects: Mapped[list["Project"]] = relationship(
         "Project", back_populates="client", passive_deletes=True
     )
+
+    @property
+    def logo_url(self) -> str:
+        if not self.logo_path:
+            return ""
+        return f"/media/brands/{Path(self.logo_path).name}"
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Client {self.id} {self.name!r}>"
@@ -173,6 +189,8 @@ class Project(Base):
     analysis_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
     analysis_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     analysis_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Mine Board: {claim_key: {"status": ..., "buyer": ...}} the seller set by hand
+    orders_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False, deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -310,6 +328,8 @@ class Clip(Base):
     caption_preset: Mapped[str] = mapped_column(String(30), default="", nullable=False)
     # Length of the rendered MP4 (shorter than end-start when pauses were cut).
     rendered_duration: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # The price burned into the current render, to catch stale stickers.
+    rendered_price: Mapped[str] = mapped_column(String(80), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(20), default=ClipStatus.CANDIDATE, nullable=False, index=True)
     output_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
     # --- live-selling scoring and metadata ----------------------------------
@@ -332,6 +352,9 @@ class Clip(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     project: Mapped[Project] = relationship("Project", back_populates="clips")
+    results: Mapped[list["ClipResult"]] = relationship(
+        "ClipResult", back_populates="clip", cascade="all, delete-orphan", passive_deletes=True
+    )
     product: Mapped[Product | None] = relationship("Product")
 
     __table_args__ = (
@@ -410,6 +433,30 @@ class Expense(Base):
     project: Mapped[Project | None] = relationship("Project", back_populates="expenses")
 
     __table_args__ = (Index("ix_expenses_category_created", "category", "created_at"),)
+
+
+# ----------------------------------------------------------- clip results ---
+
+
+class ClipResult(Base):
+    """What a posted clip did on one platform, typed in by the seller."""
+
+    __tablename__ = "clip_results"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    clip_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("clips.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    platform: Mapped[str] = mapped_column(String(20), nullable=False)
+    posted_on: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    views: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    orders: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    sales: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    clip: Mapped[Clip] = relationship("Clip", back_populates="results")
+
+    __table_args__ = (Index("ix_clip_results_clip_platform", "clip_id", "platform", unique=True),)
 
 
 # -------------------------------------------------------------- deliveries ---

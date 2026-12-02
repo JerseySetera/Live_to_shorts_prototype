@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<a class="back-link" href="/projects/{{ project.id }}">← {{ project.project_name }}</a>
+<div class="page-head">
+  <div>
+    <h1>Mine Board</h1>
+    <div class="sub">Every order you confirmed out loud during the live, with the line it came from. Check the ones marked
+      "check", then send each buyer their order.</div>
+  </div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap">
+    <a class="btn" href="/projects/{{ project.id }}/recap">Live Recap</a>
+    {% if claims %}<a class="btn btn-primary" href="/projects/{{ project.id }}/orders.csv">Download list (Excel)</a>{% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+{% if not has_transcript %}
+<div class="empty">The Mine Board reads what you said during the live. Press <strong>Find clips</strong> on the
+  <a href="/projects/{{ project.id }}">project page</a> first, then come back.</div>
+{% elif not claims %}
+<div class="empty">No "confirm" or "mine" was heard in this live. Orders show up here when you say things like
+  "Ate JC, confirm size 7", or when a chat replay has "mine" comments.</div>
+{% else %}
+<div class="grid grid-4 section">
+  <div class="stat accent"><div class="stat-label">Orders heard</div><div class="stat-value">{{ counts.orders }}</div></div>
+  <div class="stat"><div class="stat-label">Buyers</div><div class="stat-value">{{ counts.buyers }}</div></div>
+  <div class="stat {{ 'warn' if counts.check }}"><div class="stat-label">To check</div><div class="stat-value">{{ counts.check }}</div>
+    <div class="stat-note">name or size unclear</div></div>
+  <div class="stat ok"><div class="stat-label">Paid</div><div class="stat-value">{{ counts.paid }} / {{ counts.orders }}</div></div>
+</div>
+
+<section class="card section">
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Time</th><th>Buyer</th><th>Item</th><th>Size</th><th class="num">Price</th><th>Status</th><th>Heard</th></tr></thead>
+      <tbody>
+      {% for c in claims %}
+      {% set st = statuses[c.key] %}
+      <tr {% if st == 'cancelled' %}style="opacity:.5"{% endif %}>
+        <td class="mono">{{ c.time | mmss }}</td>
+        <td colspan="3">
+          <form method="post" action="/projects/{{ project.id }}/orders/update" style="display:flex; gap:6px; align-items:center; flex-wrap:wrap">
+            <input type="hidden" name="key" value="{{ c.key }}">
+            <input type="text" name="buyer" value="{{ '' if c.buyer == '?' else c.buyer }}" placeholder="Who?" aria-label="Buyer" style="width:120px">
+            <input type="text" name="item" value="{{ c.item }}" placeholder="Item" aria-label="Item" style="width:140px">
+            <input type="text" name="size" value="{{ c.size }}" placeholder="Size" aria-label="Size" style="width:90px">
+            <button class="btn btn-ghost btn-sm" title="Save the corrected buyer, item and size">Save</button>
+            {% if c.confidence != 'high' %}<span class="pill pill-warn">check</span>{% endif %}
+            {% if c.source == 'chat' %}<span class="pill pill-info">chat</span>{% endif %}
+          </form>
+        </td>
+        <td class="num">{{ c.price or '–' }}</td>
+        <td>
+          <form method="post" action="/projects/{{ project.id }}/orders/update">
+            <input type="hidden" name="key" value="{{ c.key }}">
+            <select name="status" aria-label="Order status" onchange="this.form.submit()">
+              {% for value, label in status_options %}<option value="{{ value }}" {% if st == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </form>
+        </td>
+        <td class="small muted" style="max-width:280px">“{{ c.evidence }}”</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if messages %}
+<h2 class="section-title">Messages to send</h2>
+<p class="small muted" style="margin-top:-4px">One per buyer. Copy it into Messenger or the shop chat.</p>
+<div class="grid grid-3 section">
+  {% for m in messages %}
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px">
+      <strong>{{ m.buyer }}</strong>
+      <button class="btn btn-sm" type="button" data-copy="msg-{{ loop.index }}">Copy</button>
+    </div>
+    <pre id="msg-{{ loop.index }}" class="small" style="white-space:pre-wrap; margin:10px 0 0; font-family:inherit">{{ m.text }}</pre>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endif %}
+
+<script>
+document.querySelectorAll("[data-copy]").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    var text = document.getElementById(btn.getAttribute("data-copy")).textContent;
+    var done = function () { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = "Copy"; }, 1500); };
+    if (navigator.clipboard) { navigator.clipboard.writeText(text).then(done, done); } else { done(); }
+  });
+});
+</script>
+{% endblock %}

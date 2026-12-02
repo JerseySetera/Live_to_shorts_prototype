@@ -64,6 +64,16 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("clips", "remove_pauses", "BOOLEAN NOT NULL DEFAULT 1"),
     ("clips", "caption_preset", "VARCHAR(30) NOT NULL DEFAULT ''"),
     ("clips", "rendered_duration", "FLOAT NOT NULL DEFAULT 0"),
+    ("clips", "rendered_price", "VARCHAR(80) NOT NULL DEFAULT ''"),
+    ("clients", "handle", "VARCHAR(80) NOT NULL DEFAULT ''"),
+    ("clients", "logo_path", "TEXT NOT NULL DEFAULT ''"),
+    ("clients", "accent_color", "VARCHAR(9) NOT NULL DEFAULT ''"),
+    ("clients", "caption_preset", "VARCHAR(30) NOT NULL DEFAULT ''"),
+    ("clients", "live_schedule", "VARCHAR(120) NOT NULL DEFAULT ''"),
+    ("clients", "teaser_enabled", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("clients", "teaser_text", "VARCHAR(160) NOT NULL DEFAULT ''"),
+    ("clients", "word_fixes", "TEXT NOT NULL DEFAULT ''"),
+    ("projects", "orders_json", "TEXT NOT NULL DEFAULT '{}'"),
 ]
 
 _INDEXES: list[str] = [

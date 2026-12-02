@@ -29,7 +29,25 @@ MAKE YOUR FIRST CLIPS
      press Approve.
   5. Build delivery ZIP, then download it from Deliveries.
 
+AFTER THE LIVE (on the project page)
+  - Mine Board: every "confirm" you said, with buyer, item and size, plus a
+    ready-to-send message for each buyer. Download it as Excel.
+  - Live Recap: items shown, most-asked sizes, tips for your next live.
+  - Posting plan: which day and time to post each clip, with the right text
+    for TikTok Shop, Shopee Video or Facebook Reels.
+  - Send to phone: scan a QR code (same Wi-Fi) to save clips on your phone.
+    If Windows asks about network access, choose "Private networks".
+  - Clip results: type in views, orders and sales to see what each live
+    earned. Insights > "What sells" compares all your lives.
+
+SET UP ONCE (Settings)
+  - Brands: your @handle, logo, colour, caption style and "LIVE ulit" teaser.
+  - Overnight mode: pick a folder; each new recording saved there is clipped
+    by itself while the app is open. Approve the clips in the morning.
+
 TIPS
+  - Add your products and prices before "Find clips": names get spelled
+    right and every clip shows the listed price.
   - Your work is saved in %LOCALAPPDATA%\LiveClipStudio (kept if you
     uninstall or update).
   - Settings > "How clips look" shows every caption style on your own video.

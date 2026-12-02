@@ -10,6 +10,8 @@ from app.database import get_db
 from app.deps import redirect_with, render
 from app.models import Clip, ClipStatus, Expense, JobStatus, ProcessingJob, Project, ProjectStatus
 
+from app.services import results_service
+
 router = APIRouter()
 
 EXPENSE_CATEGORIES = [
@@ -120,6 +122,7 @@ def analytics_page(request: Request, db: Session = Depends(get_db)):
         {
             "page_title": "Insights",
             "m": metrics,
+            "sells": results_service.what_sells(db),
             "expense_categories": EXPENSE_CATEGORIES,
         },
     )

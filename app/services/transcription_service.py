@@ -301,6 +301,7 @@ def transcribe(
     progress_cb: Callable[[float], None] | None = None,
     project_id: int | None = None,
     duration: float | None = None,
+    hotwords: str = "",
 ) -> tuple[str, list[dict], Path]:
     """Run faster-whisper locally.
 
@@ -366,6 +367,7 @@ def transcribe(
                     beam_size=1,
                     batch_size=batch_size_for_memory(),
                     word_timestamps=word_timestamps,
+                    hotwords=hotwords or None,
                 )
             else:
                 raw_segments, meta = model.transcribe(
@@ -374,6 +376,7 @@ def transcribe(
                     vad_filter=True,
                     beam_size=5,
                     word_timestamps=word_timestamps,
+                    hotwords=hotwords or None,
                 )
             for seg in raw_segments:
                 text = str(seg.text or "").strip()

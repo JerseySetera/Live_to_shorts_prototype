@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<a class="back-link" href="/projects/{{ project.id }}">← {{ project.project_name }}</a>
+<div class="page-head">
+  <div>
+    <h1>Live Recap</h1>
+    <div class="sub">How this live went, and what to try next time.</div>
+  </div>
+  <a class="btn" href="/projects/{{ project.id }}/orders">Mine Board</a>
+</div>
+{% endblock %}
+
+{% block content %}
+{% if not recap %}
+<div class="empty">The recap reads what you said during the live. Press <strong>Find clips</strong> on the
+  <a href="/projects/{{ project.id }}">project page</a> first.</div>
+{% else %}
+<div class="grid grid-4 section">
+  <div class="stat"><div class="stat-label">Live length</div><div class="stat-value">{{ recap.minutes | round | int }} min</div></div>
+  <div class="stat accent"><div class="stat-label">Orders heard</div><div class="stat-value">{{ recap.claims }}</div>
+    <div class="stat-note">{{ recap.buyers }} buyer{{ '' if recap.buyers == 1 else 's' }}</div></div>
+  <div class="stat"><div class="stat-label">Prices said</div><div class="stat-value">{{ recap.prices_per_10min }}</div>
+    <div class="stat-note">per 10 minutes</div></div>
+  <div class="stat"><div class="stat-label">Talking time</div><div class="stat-value">{{ (recap.talk_ratio * 100) | round | int }}%</div>
+    <div class="stat-note">rest is quiet</div></div>
+</div>
+
+<div class="grid grid-3" style="align-items:start">
+  <div class="span-2">
+    <section class="card section">
+      <h2>Tips for your next live</h2>
+      {% if recap.tips %}
+      <ol style="margin:0; padding-left:20px; display:grid; gap:10px">
+        {% for t in recap.tips %}<li>{{ t }}</li>{% endfor %}
+      </ol>
+      {% else %}
+      <p class="muted" style="margin:0">Nothing stood out. Prices, calls to order and pacing all looked good.</p>
+      {% endif %}
+    </section>
+
+    <section class="card section">
+      <h2>Items shown</h2>
+      {% if recap.products %}
+      <div class="table-wrap"><table>
+        <thead><tr><th>First shown</th><th>Item</th><th class="num">Mentions</th><th class="num">Price</th></tr></thead>
+        <tbody>{% for p in recap.products %}
+          <tr><td class="mono">{{ p.first | mmss }}</td><td>{{ p.name }}</td><td class="num">{{ p.mentions }}</td><td class="num">{{ p.price or '–' }}</td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+      {% else %}
+      <p class="muted small" style="margin:0">No item names were picked up. Add your products on the project page, or say "code ..." for each item.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside>
+    {% if recap.top_sizes %}
+    <section class="card section">
+      <h2>Most-asked sizes</h2>
+      {% set top = recap.top_sizes[0][1] %}
+      {% for size, n in recap.top_sizes %}
+      <div style="display:grid; grid-template-columns:44px 1fr 24px; gap:8px; align-items:center; margin:6px 0" class="small">
+        <span>{{ size }}</span>
+        <span style="height:8px; border-radius:4px; background:var(--accent); width:{{ (n / top * 100) | round | int }}%"></span>
+        <span class="faint num">{{ n }}</span>
+      </div>
+      {% endfor %}
+      <p class="small faint" style="margin-bottom:0">Stock more of these next time.</p>
+    </section>
+    {% endif %}
+    {% if recap.best %}
+    <section class="card section">
+      <h2>Best moments</h2>
+      {% for c in recap.best %}
+      <div class="small" style="margin:6px 0"><span class="mono faint">{{ c.start_time | mmss }}</span> {{ c.title }}</div>
+      {% endfor %}
+      <a class="btn btn-sm" href="/projects/{{ project.id }}/clips" style="margin-top:8px">Open in Review</a>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endif %}
+{% endblock %}

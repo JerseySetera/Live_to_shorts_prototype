@@ -6,7 +6,7 @@
   <div>
     <h1>{{ project.project_name }}</h1>
     <div class="sub">
-      {{ project.client.name if project.client else 'No client' }}
+      {% if project.client %}<a href="/brands/{{ project.client.id }}">{{ project.client.name }}</a>{% else %}No brand{% endif %}
       · {{ project.platform }} · {{ project.language }}
       {% if project.source_duration %} · {{ project.source_duration | fmt_duration }} video{% endif %}
     </div>
@@ -67,6 +67,13 @@
   </div>
 </section>
 
+{% if project.source_video_path and not transcript and not products and not j.running %}
+<div class="note section">
+  Tip: add your products and prices under <a href="#products">Products and prices</a> before you press Find clips.
+  The app then spells product names right in captions and shows the correct price on every clip.
+</div>
+{% endif %}
+
 {% if not transcript and project.source_video_path and not whisper.available %}
 <div class="note note-warn section">
   Speech-to-text isn't installed on this computer, so <strong>Find clips</strong> needs the words from you.
@@ -79,6 +86,31 @@
 {% endif %}
 
 {# ----------------------------------------------------- more options #}
+{% if transcript %}
+<div class="grid grid-3 section">
+  <a class="card" href="/projects/{{ project.id }}/orders" style="color:var(--text)">
+    <strong style="font:600 1.08rem/1.2 var(--font-display)">Mine Board</strong>
+    <div class="small muted">Who confirmed what during the live, ready to copy to each buyer.</div>
+  </a>
+  <a class="card" href="/projects/{{ project.id }}/recap" style="color:var(--text)">
+    <strong style="font:600 1.08rem/1.2 var(--font-display)">Live Recap</strong>
+    <div class="small muted">Items shown, top sizes and tips for your next live.</div>
+  </a>
+  <a class="card" href="/projects/{{ project.id }}/plan" style="color:var(--text)">
+    <strong style="font:600 1.08rem/1.2 var(--font-display)">Posting plan</strong>
+    <div class="small muted">Which day and time to post each clip on TikTok, Shopee and Facebook.</div>
+  </a>
+  <a class="card" href="/projects/{{ project.id }}/phone" style="color:var(--text)">
+    <strong style="font:600 1.08rem/1.2 var(--font-display)">Send to phone</strong>
+    <div class="small muted">Scan a QR code to save the approved clips on your phone.</div>
+  </a>
+  <a class="card" href="/projects/{{ project.id }}/results" style="color:var(--text)">
+    <strong style="font:600 1.08rem/1.2 var(--font-display)">Clip results</strong>
+    <div class="small muted">Log views, orders and sales per clip and see what each live earned.</div>
+  </a>
+</div>
+{% endif %}
+
 <h2 class="section-title" style="margin-top:8px">More options</h2>
 <div class="disclosure-stack">
 
@@ -243,15 +275,15 @@
         <div class="field-row">
           <div class="field"><label>Project name <span class="req">*</span></label>
             <input type="text" name="project_name" value="{{ project.project_name }}" required></div>
-          <div class="field"><label>Client</label>
+          <div class="field"><label>Brand / shop</label>
             <select name="client_id">
-              <option value="">No client</option>
+              <option value="">No brand</option>
               {% for c in clients %}<option value="{{ c.id }}" {% if project.client_id == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
             </select></div>
         </div>
         <div class="field-row">
-          <div class="field"><label>New client name</label><input type="text" name="new_client_name" placeholder="Leave empty to keep the client above"></div>
-          <div class="field"><label>Client contact</label><input type="text" name="new_client_contact"></div>
+          <div class="field"><label>New brand name</label><input type="text" name="new_client_name" placeholder="Leave empty to keep the brand above"></div>
+          <div class="field"><label>Brand contact</label><input type="text" name="new_client_contact"></div>
         </div>
         <div class="field-row">
           <div class="field"><label>Platform</label>

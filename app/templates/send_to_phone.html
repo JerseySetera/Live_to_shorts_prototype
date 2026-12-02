@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<a class="back-link" href="/projects/{{ project.id }}">← {{ project.project_name }}</a>
+<div class="page-head">
+  <div>
+    <h1>Send to phone</h1>
+    <div class="sub">Scan with your phone's camera to save the approved clips, no cable or upload needed.
+      Your phone and this laptop must be on the same Wi-Fi.</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+{% if share %}
+<div class="grid grid-3" style="align-items:start">
+  <section class="card" style="text-align:center">
+    <div style="display:inline-block; padding:10px; background:#fff; border-radius:12px; line-height:0" id="phone-qr">{{ qr | safe }}</div>
+    <p class="small muted" style="margin:12px 0 4px">Or type this on your phone:</p>
+    <p class="mono" style="margin:0"><a href="{{ share.url }}" target="_blank" rel="noopener">{{ share.url }}</a></p>
+  </section>
+  <div class="span-2">
+    <section class="card section">
+      <h2>{{ share.files | length }} clip{{ '' if share.files | length == 1 else 's' }} on the link</h2>
+      <p class="muted" style="margin-top:0">Each clip comes with its post text. The link turns off by itself in
+        {{ share.minutes_left }} minutes and only works on your Wi-Fi.</p>
+      <form method="post" action="/projects/{{ project.id }}/phone/stop"><button class="btn">Turn off the link now</button></form>
+    </section>
+    <div class="note section">If your phone can't open it: when Windows asks whether to allow Live Clip Studio on
+      networks, choose <strong>Private networks</strong>. Some public or office Wi-Fi blocks phones from seeing laptops;
+      use your home Wi-Fi or your phone's hotspot.</div>
+  </div>
+</div>
+{% else %}
+<section class="card section" style="max-width:640px">
+  {% if approved %}
+  <p style="margin-top:0">{{ approved }} approved clip{{ '' if approved == 1 else 's' }} ready. Press the button to show a QR code.</p>
+  <form method="post" action="/projects/{{ project.id }}/phone"><button class="btn btn-primary btn-lg">Show QR code</button></form>
+  {% else %}
+  <p style="margin:0">Approve clips in <a href="/projects/{{ project.id }}/clips">Review</a> first; only approved clips go to your phone.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

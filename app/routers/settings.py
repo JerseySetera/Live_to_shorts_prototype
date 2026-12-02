@@ -8,7 +8,18 @@ from fastapi import APIRouter, Request
 
 from app import config
 from app.deps import redirect_with, render
-from app.services import ass_service, transcription_service
+from app.services import ass_service, transcription_service, watch_service
+
+
+def _brands() -> list:
+    from app.database import SessionLocal
+    from app.models import Client
+
+    db = SessionLocal()
+    try:
+        return [(b.id, b.name) for b in db.query(Client).order_by(Client.name.asc()).all()]
+    finally:
+        db.close()
 
 router = APIRouter()
 
@@ -46,6 +57,9 @@ def settings_page(request: Request):
         "settings.html",
         {
             "page_title": "Settings",
+            "overnight": watch_service.folder_status(),
+            "brands": _brands(),
+            "platforms": config.PLATFORMS,
             "ffmpeg": config.ffmpeg_info(),
             "whisper": config.whisper_available(),
             "ollama": config.ollama_check(),
@@ -171,6 +185,36 @@ async def save_settings(request: Request):
         f"({config.output_size()[0]}x{config.output_size()[1]}), "
         f"quality bar {saved['quality_bar']}, target {saved['clip_target_count']} clips.",
     )
+
+
+@router.post("/settings/overnight")
+async def save_overnight(request: Request):
+    """Overnight mode has its own form: switching it on needs the rights checkbox."""
+    form = await request.form()
+    folder = str(form.get("overnight_folder", "") or "").strip().strip('"')
+    enabled = form.get("overnight_enabled") in ("on", "true", "1")
+    platform = str(form.get("overnight_platform") or "")
+    updates = {
+        "overnight_folder": folder,
+        "overnight_render": form.get("overnight_render") in ("on", "true", "1"),
+        "overnight_platform": platform if platform in config.PLATFORMS else "TikTok Live",
+        "overnight_brand_id": str(form.get("overnight_brand_id") or "").strip()[:10],
+        "overnight_enabled": False,
+    }
+    if enabled:
+        if not folder or not Path(folder).is_dir():
+            config.save_settings(updates)
+            return redirect_with("/settings", err=f"Folder not found: {folder or '(empty)'}", anchor="overnight")
+        if form.get("overnight_rights") not in ("on", "true", "1"):
+            config.save_settings(updates)
+            return redirect_with("/settings", err="Tick the box confirming you may clip the videos in that folder.",
+                                 anchor="overnight")
+        updates["overnight_enabled"] = True
+    config.save_settings(updates)
+    return redirect_with(
+        "/settings", anchor="overnight",
+        msg="Overnight mode is on. Leave the app open; new videos in the folder are clipped automatically."
+        if updates["overnight_enabled"] else "Overnight mode is off.")
 
 
 @router.post("/settings/reset")
