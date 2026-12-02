@@ -1,0 +1,41 @@
+LIVE CLIP STUDIO - BETA TESTER GUIDE
+=====================================
+
+Turns a livestream recording into short sales clips (TikTok / Reels / Shorts)
+with captions, price stickers and a call to action. Everything runs on your
+own computer: your videos are never uploaded anywhere.
+
+WHAT YOU NEED
+  - Windows 10 or 11, 64-bit
+  - 8 GB of memory or more (16 GB is better for long lives)
+  - Free disk space: about 2 GB plus room for your clips
+  - Internet once, the first time you use "Find clips" (downloads a ~465 MB
+    speech model). After that it works offline.
+
+INSTALL
+  1. Run LiveClipStudio-Setup-<version>.exe. No admin password is needed.
+     If Windows SmartScreen says "Windows protected your PC", click
+     "More info" then "Run anyway" (the beta isn't code-signed yet).
+  2. The app opens in your web browser. A small black window also opens:
+     keep it open while you work, close it to quit.
+
+MAKE YOUR FIRST CLIPS
+  1. Projects > New project. Give it a name, tick the two boxes.
+  2. Add the video: paste the file's location (Shift + right-click the file
+     > Copy as path) or upload it.
+  3. Press "Find clips". A 40-minute live takes about 10 minutes the first
+     time. You can leave the page.
+  4. Review: choose the clips you like, press Render, watch each one, and
+     press Approve.
+  5. Build delivery ZIP, then download it from Deliveries.
+
+TIPS
+  - Your work is saved in %LOCALAPPDATA%\LiveClipStudio (kept if you
+    uninstall or update).
+  - Settings > "How clips look" shows every caption style on your own video.
+  - The first run of "Find clips" is slow while the speech model downloads.
+
+SOMETHING WENT WRONG?
+  Settings > "Problem or idea?" > Save a problem report. Send the ZIP with a
+  line about what you were doing. It contains the app's log and your PC's
+  specs - never your videos or transcripts.

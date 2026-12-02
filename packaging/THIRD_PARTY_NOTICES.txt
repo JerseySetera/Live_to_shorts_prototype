@@ -1,0 +1,18 @@
+Live Clip Studio bundles the following third-party software.
+
+FFmpeg (ffmpeg.exe, ffprobe.exe in the "ffmpeg" folder)
+  Build: "full_build" by Gyan Doshi (https://www.gyan.dev/ffmpeg/builds/)
+  License: GNU General Public License v3 - see ffmpeg\LICENSE.txt
+  Source code: https://ffmpeg.org/download.html and the build's source
+  links on https://www.gyan.dev/ffmpeg/builds/
+
+Python runtime and libraries (in the "_internal" folder), including
+  FastAPI, Starlette, Uvicorn, SQLAlchemy, Jinja2, Pydantic, NumPy, Pillow,
+  psutil, faster-whisper, CTranslate2, ONNX Runtime, PyAV, tokenizers and
+  huggingface_hub - each under its own open-source license (MIT, BSD,
+  Apache-2.0 or PSF). License files are included with each package.
+
+Speech model
+  The faster-whisper model ("small" by default) is downloaded on first use
+  from Hugging Face (Systran/faster-whisper-small, MIT license) and stored
+  in %LOCALAPPDATA%\LiveClipStudio\data\whisper_models.

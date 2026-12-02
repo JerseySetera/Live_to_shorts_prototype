@@ -18,15 +18,42 @@ from fastapi.staticfiles import StaticFiles
 
 from app import config
 from app.database import init_db, SessionLocal
-from app.routers import analytics, clips, dashboard, deliveries, processing, projects, settings, uploads
+from app.routers import (
+    analytics,
+    clips,
+    dashboard,
+    deliveries,
+    processing,
+    projects,
+    settings,
+    support,
+    uploads,
+)
 from app.services import job_service
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
-    datefmt="%H:%M:%S",
-)
+_LOG_FORMAT = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
+logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT, datefmt="%H:%M:%S")
 logger = logging.getLogger("lts")
+
+
+def _add_file_log() -> None:
+    """Keep a log on disk (5 x 2 MB) so a tester's problem report has it."""
+    from logging.handlers import RotatingFileHandler
+
+    try:
+        config.LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(
+            config.LOGS_DIR / "app.log", maxBytes=2 * 1024 * 1024, backupCount=4, encoding="utf-8"
+        )
+    except OSError:
+        return
+    handler.setFormatter(logging.Formatter(_LOG_FORMAT, "%Y-%m-%d %H:%M:%S"))
+    root = logging.getLogger()
+    if not any(isinstance(h, RotatingFileHandler) for h in root.handlers):
+        root.addHandler(handler)
+
+
+_add_file_log()
 
 MEDIA_EXTENSIONS = {
     ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi", ".jpg", ".jpeg", ".png",
@@ -108,6 +135,7 @@ def create_app() -> FastAPI:
     app.include_router(deliveries.router)
     app.include_router(analytics.router)
     app.include_router(settings.router)
+    app.include_router(support.router)
 
     # ---------------------------------------------------------- media files --
     @app.get("/media/{file_path:path}", include_in_schema=False)
@@ -169,7 +197,8 @@ def create_app() -> FastAPI:
             "<body style='font-family:Segoe UI,system-ui,sans-serif;background:#17151c;color:#f3eff7;"
             "padding:48px;max-width:640px'><h1 style='font-family:Bahnschrift,sans-serif'>This page "
             "couldn't load</h1><p style='color:#b3abbf'>" + _html.escape(message) + "</p>"
-            "<p>The details are in the app's console window.</p>"
+            "<p>Please <a style='color:#ffd23f' href='/support/report.zip'>save a problem report</a> "
+            "and send it to whoever invited you to the beta.</p>"
             "<p><a style='color:#ffd23f' href='/'>Back to projects</a></p></body>",
             status_code=500,
         )

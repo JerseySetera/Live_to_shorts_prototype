@@ -59,6 +59,7 @@ def settings_page(request: Request):
             "clip_max": config.CLIP_MAX_DURATION,
             "caption_presets": ass_service.preset_choices(),
             "speech_model_ready": transcription_service.model_is_downloaded(),
+            "memory": config.memory_info(),
             "current_preset": ass_service.resolve_preset(config.load_settings().get("caption_style")),
             "pause_modes": [
                 ("off", "Off - keep every pause"),
@@ -86,7 +87,14 @@ def style_preview(preset: str):
     stamp = "none"
     if background is not None:
         stamp = f"{background.stem}-{int(background.stat().st_mtime)}"
-    design = int(Path(ass_service.__file__).stat().st_mtime)
+    # Changes whenever a preset's design changes. (Not the source file's date:
+    # the installed app has no .py files on disk, only compiled code.)
+    import hashlib
+    import json as _json
+
+    design = hashlib.sha1(
+        (_json.dumps(ass_service.PRESETS, sort_keys=True) + config.APP_VERSION).encode("utf-8")
+    ).hexdigest()[:10]
     out = config.TEMP_DIR / "style_previews" / f"{preset}_{stamp}_{design}.png"
     if not out.exists():
         try:

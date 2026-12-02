@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from datetime import datetime
 
@@ -349,12 +350,15 @@ def _jobs_fragment(db: Session, project_id: int | None) -> str:
             )
         error = ""
         if job.error_message:
-            error = f'<div class="job-sub" style="color:#ffb3b6">{job.error_message[:220]}</div>'
+            error = f'<div class="job-sub" style="color:#ffb3b6">{html.escape(job.error_message[:220])}</div>'
+            if job.status == "FAILED":
+                error += ('<div class="job-sub"><a href="/support/report.zip">Save a problem report</a>'
+                          ' to send with this error.</div>')
         rows.append(
             f"""
             <div class="job-row" data-job-id="{job.id}" data-status="{job.status}">
               <div class="job-meta">
-                <div class="job-title">{title}</div>
+                <div class="job-title">{html.escape(title)}</div>
                 <div class="job-sub">attempts {job.attempts}
                   {'· started ' + job.started_at.strftime('%H:%M:%S') if job.started_at else ''}
                   {'· ' + f'{job.runtime_seconds:.1f}s' if job.runtime_seconds else ''}</div>

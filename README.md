@@ -145,6 +145,28 @@ python -m pytest             # runs the automated test suite
 
 ---
 
+## Beta installer (for testers)
+
+Testers get one file, `LiveClipStudio-Setup-<version>.exe`. It installs for the
+current user (no admin), bundles Python and FFmpeg, adds a Start-menu shortcut
+and opens the app in the browser. Each tester's projects live in
+`%LOCALAPPDATA%\LiveClipStudio\data` and survive updates and uninstalls.
+The speech model (~465 MB) downloads on the first "Find clips".
+
+Build it (needs `pip install pyinstaller` and `winget install JRSoftware.InnoSetup`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+```
+
+The script runs the tests, builds `dist\LiveClipStudio\` with PyInstaller,
+copies FFmpeg (+ its GPL license) next to the exe, and writes
+`dist\LiveClipStudio-Setup-<version>.exe`. Bump `APP_VERSION` in
+`app/config.py` for each release. Send testers `packaging/TESTER_GUIDE.txt`
+with the installer; problem reports come from Settings > "Problem or idea?".
+
+---
+
 ## Demo data
 
 ```powershell

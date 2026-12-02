@@ -169,6 +169,7 @@
         <dd>{% if speech_model_ready %}<span class="pill pill-ok">On this computer</span>{% else %}<span class="pill">Downloads on first use</span>{% endif %}</dd>
         <dt>Local AI</dt>
         <dd>{% if ollama.available %}<span class="pill pill-ok">Running</span>{% else %}<span class="pill">Off</span>{% endif %}</dd>
+        <dt>Memory</dt><dd>{{ memory.total_gb }} GB{% if memory.available and memory.total_gb < 8 %} <span class="pill pill-warn">8 GB+ recommended</span>{% endif %}</dd>
         <dt>Version</dt><dd>{{ app_version }}</dd>
       </dl>
       {% if not ffmpeg.available %}
@@ -182,6 +183,15 @@
         To install it: <code>pip install faster-whisper</code>.
       </div>
       {% endif %}
+    </section>
+
+    <section class="card section" id="feedback">
+      <h2>Problem or idea?</h2>
+      <p class="small muted" style="margin-top:0">
+        Save a problem report and send it to whoever invited you to the beta, with a line about what happened.
+        It has the app's log and your PC's specs, never your videos or transcripts.
+      </p>
+      <a class="btn btn-block" href="/support/report.zip">Save a problem report</a>
     </section>
 
     <details class="disclosure section">

@@ -9,3 +9,5 @@ venv/
 # All local application data (videos, database, renders, exports)
 data/
 !data/.gitkeep
+build/
+dist/

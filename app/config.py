@@ -11,16 +11,30 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
 
 APP_NAME = "Live Clip Studio"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0-beta"
 
 # ---------------------------------------------------------------- folders ----
 BASE_DIR = Path(__file__).resolve().parent.parent  # live-to-shorts/
 APP_DIR = BASE_DIR / "app"
+
+# Installed build (PyInstaller): the program folder is read-only (and replaced
+# on every update), so the tester's projects live in their own profile.
+FROZEN = bool(getattr(sys, "frozen", False))
+# Folder of the running .exe (bundled FFmpeg sits next to it).
+EXE_DIR = Path(sys.executable).resolve().parent if FROZEN else BASE_DIR
+
+
+def _default_data_dir() -> Path:
+    if FROZEN:
+        root = os.getenv("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(root) / "LiveClipStudio" / "data"
+    return BASE_DIR / "data"
 
 # Optional local .env (see .env.example) - never required, never leaves the machine.
 try:  # python-dotenv is optional
@@ -43,7 +57,8 @@ os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
 os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
 
 _env_data_dir = os.getenv("LTS_DATA_DIR", "").strip()
-DATA_DIR = Path(_env_data_dir).expanduser().resolve() if _env_data_dir else BASE_DIR / "data"
+DATA_DIR = Path(_env_data_dir).expanduser().resolve() if _env_data_dir else _default_data_dir()
+LOGS_DIR = DATA_DIR / "logs"
 
 UPLOADS_DIR = DATA_DIR / "uploads"
 THUMBNAILS_DIR = DATA_DIR / "thumbnails"
@@ -200,6 +215,7 @@ def create_directories() -> None:
         PRODUCTS_DIR,
         ANALYSIS_DIR,
         PROXIES_DIR,
+        LOGS_DIR,
     ):
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -345,7 +361,9 @@ _COMMON_FFMPEG_DIRS = [
 def find_binary(name: str) -> str | None:
     """Locate ffmpeg/ffprobe on PATH or in a few well known local folders."""
     env_dir = os.getenv("LTS_FFMPEG_DIR", "").strip()
-    dirs = ([env_dir] if env_dir else []) + _COMMON_FFMPEG_DIRS
+    # The installed app ships its own FFmpeg next to the .exe.
+    bundled = [str(EXE_DIR / "ffmpeg")]
+    dirs = ([env_dir] if env_dir else []) + bundled + _COMMON_FFMPEG_DIRS
     exe = f"{name}.exe" if os.name == "nt" else name
 
     for folder in dirs:
