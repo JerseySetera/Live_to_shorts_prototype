@@ -393,6 +393,7 @@ def _handle_render_clip(job: ProcessingJob, db: Session, progress: Callable[[flo
     clip.rendered_duration = round(out_duration, 3)
     clip.rendered_price = price_now if settings.get("price_badge_enabled", True) else ""
     clip.status = ClipStatus.RENDERED
+    clip.captions_stale = False
     clip.last_error = ""
     clip.updated_at = datetime.utcnow()
     db.add(clip)

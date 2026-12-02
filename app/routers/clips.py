@@ -263,7 +263,7 @@ async def update_clip(request: Request, clip_id: int, db: Session = Depends(get_
     clip.subtitle_enabled = form.get("subtitle_enabled") in ("on", "true", "1", "yes")
     clip.remove_pauses = form.get("remove_pauses") in ("on", "true", "1", "yes")
     preset = str(form.get("caption_preset", "") or "").strip()
-    clip.caption_preset = preset if preset in ass_service.PRESETS else ""
+    clip.caption_preset = preset if ass_service.is_preset(preset) else ""
     # editing timing/content invalidates the previous draft
     if clip.status in (ClipStatus.RENDERED, ClipStatus.APPROVED):
         clip.status = ClipStatus.SELECTED

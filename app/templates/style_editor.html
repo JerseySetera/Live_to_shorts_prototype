@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<a class="back-link" href="/styles">← Clip styles</a>
+<div class="page-head">
+  <div>
+    <div class="eyebrow">{{ 'Edit style' if key else 'New style · based on ' ~ base_label }}</div>
+    <h1>{{ spec.label }}</h1>
+    <div class="sub">Change anything; the preview updates as you go.</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<form class="studio" method="post" action="/styles/save" id="style-form">
+  <input type="hidden" name="key" value="{{ key }}">
+  <div class="studio-controls">
+    <section class="card section">
+      <div class="field-row">
+        <div class="field"><label for="st-label">Style name</label>
+          <input id="st-label" type="text" name="label" value="{{ spec.label }}" maxlength="40" required></div>
+        <div class="field"><label for="st-base">Start from</label>
+          <select id="st-base" name="base" {% if key %}disabled{% endif %}>
+            {% for k, label in builtin %}<option value="{{ k }}" {% if k == base %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+          {% if key %}<input type="hidden" name="base" value="{{ base }}">{% endif %}
+        </div>
+      </div>
+      <div class="field"><label for="st-desc">Note <span class="faint">(optional)</span></label>
+        <input id="st-desc" type="text" name="description" value="{{ spec.description }}" maxlength="160" placeholder="e.g. For the shoe lives"></div>
+    </section>
+
+    <nav class="studio-tabs" role="tablist">
+      {% for element, title, _, _ in sections %}
+      <button type="button" role="tab" class="studio-tab {{ 'active' if loop.first }}" data-tab="{{ element }}">{{ title }}</button>
+      {% endfor %}
+    </nav>
+
+    {% for element, title, help, fields in sections %}
+    <section class="card section studio-panel" data-panel="{{ element }}" {% if not loop.first %}hidden{% endif %}>
+      <p class="small muted" style="margin-top:0">{{ help }}</p>
+      <div class="control-grid">
+        {% for name, label, kind, opts in fields %}
+        {% set fid = element ~ '-' ~ name %}
+        {% set value = values[element][name] %}
+        <div class="ctl ctl-{{ kind }}" data-field="{{ name }}">
+          {% if kind == 'font' %}
+          <label for="{{ fid }}">{{ label }}</label>
+          <select id="{{ fid }}" name="{{ element }}.{{ name }}">
+            {% for f in fonts %}<option value="{{ f }}" style="font-family:'{{ f }}'" {% if f == value %}selected{% endif %}>{{ f }}</option>{% endfor %}
+          </select>
+          {% elif kind == 'choice' %}
+          <label>{{ label }}</label>
+          <div class="seg" role="radiogroup" aria-label="{{ label }}">
+            {% for v, l in opts %}
+            <label class="seg-opt"><input type="radio" name="{{ element }}.{{ name }}" value="{{ v }}" {% if v == value %}checked{% endif %}><span>{{ l }}</span></label>
+            {% endfor %}
+          </div>
+          {% elif kind == 'range' %}
+          <label for="{{ fid }}">{{ label }} <output for="{{ fid }}">{{ value }}</output></label>
+          <input id="{{ fid }}" type="range" name="{{ element }}.{{ name }}" min="{{ opts[0] }}" max="{{ opts[1] }}" value="{{ value }}">
+          {% elif kind == 'color' %}
+          <label for="{{ fid }}">{{ label }}</label>
+          <span class="swatch"><input id="{{ fid }}" type="color" name="{{ element }}.{{ name }}" value="{{ value | lower }}"><code>{{ value | upper }}</code></span>
+          {% elif kind == 'bool' %}
+          <label class="toggle"><input type="checkbox" name="{{ element }}.{{ name }}" {% if value %}checked{% endif %}><span>{{ label }}</span></label>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+
+    <div class="studio-save card">
+      <label class="check" style="border:0;padding:0"><input type="checkbox" name="make_default" {% if is_default or not key %}checked{% endif %}><span>Use for new clips</span></label>
+      <div class="studio-save-actions">
+        {% if key %}<button class="btn" name="as_new" value="1">Save as new</button>{% endif %}
+        <button class="btn btn-primary">{{ 'Save changes' if key else 'Save to My styles' }}</button>
+      </div>
+    </div>
+  </div>
+
+  <aside class="studio-preview">
+    <div class="phone">
+      <img id="st-preview" alt="Live preview of this style" width="360" height="640"
+           src="/settings/style-preview/{{ key or base }}.png">
+      <div class="phone-loading" id="st-loading" hidden>Updating…</div>
+    </div>
+    <p class="small faint" style="text-align:center;margin:10px 0 0">Exactly how it burns onto the clip.</p>
+  </aside>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var form = document.getElementById("style-form");
+  var img = document.getElementById("st-preview"), loading = document.getElementById("st-loading");
+  // tabs
+  document.querySelectorAll(".studio-tab").forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      document.querySelectorAll(".studio-tab").forEach(function (t) { t.classList.toggle("active", t === tab); });
+      document.querySelectorAll(".studio-panel").forEach(function (p) { p.hidden = p.dataset.panel !== tab.dataset.tab; });
+    });
+  });
+  // show only the controls that matter for the current choices
+  function sync() {
+    document.querySelectorAll(".studio-panel").forEach(function (panel) {
+      var el = panel.dataset.panel;
+      var bg = form.querySelector('[name="' + el + '.bg"]:checked');
+      var shape = form.querySelector('[name="' + el + '.shape"]:checked');
+      var mode = form.querySelector('[name="' + el + '.mode"]:checked');
+      var border = form.querySelector('[name="' + el + '.border"]');
+      panel.querySelectorAll(".ctl").forEach(function (c) {
+        var f = c.dataset.field, show = true;
+        if (bg) {
+          if (f === "box_color" || f === "box_opacity") show = bg.value === "box";
+          if (f === "outline" || f === "outline_color") show = bg.value === "outline";
+        }
+        if (shape) {
+          if (f === "tilt") show = shape.value === "sticker";
+          if (f === "border" || f === "border_color") show = shape.value !== "text" && shape.value !== "bar";
+          if (f === "box_color" || f === "icon" || f === "pulse") show = shape.value !== "text";
+          if (f === "border_color" && border && border.value === "0") show = false;
+        }
+        if (mode && f === "pop") show = mode.value === "active";
+        c.hidden = !show;
+      });
+    });
+    form.querySelectorAll('input[type="range"]').forEach(function (r) {
+      var o = r.parentElement.querySelector("output"); if (o) o.textContent = r.value;
+    });
+    form.querySelectorAll('input[type="color"]').forEach(function (c) {
+      var code = c.parentElement.querySelector("code"); if (code) code.textContent = c.value.toUpperCase();
+    });
+  }
+  var timer = null, seq = 0, lastUrl = null;
+  function refresh() {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      var mine = ++seq;
+      loading.hidden = false;
+      fetch("/styles/preview.png", { method: "POST", body: new FormData(form) })
+        .then(function (r) { if (!r.ok) throw new Error(); return r.blob(); })
+        .then(function (b) {
+          if (mine !== seq) return;
+          if (lastUrl) URL.revokeObjectURL(lastUrl);
+          lastUrl = URL.createObjectURL(b); img.src = lastUrl; loading.hidden = true;
+        })
+        .catch(function () { if (mine === seq) loading.textContent = "Preview failed"; });
+    }, 350);
+  }
+  form.addEventListener("input", function () { sync(); refresh(); });
+  form.addEventListener("change", function () { sync(); refresh(); });
+  sync();
+  {% if not key %}refresh();{% endif %}
+  // switching the starting style reloads the editor with that style's settings
+  var base = document.getElementById("st-base");
+  if (base && !base.disabled) base.addEventListener("change", function () {
+    window.location = "/styles/new?base=" + encodeURIComponent(base.value);
+  });
+})();
+</script>
+{% endblock %}

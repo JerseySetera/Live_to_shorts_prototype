@@ -30,7 +30,7 @@ from typing import Iterable
 import numpy as np
 
 from app import config
-from app.services import platform_service
+from app.services import copy_service, platform_service
 
 # ------------------------------------------------------------------ cues -----
 # (regex, weight). Case-insensitive, English + Tagalog/Taglish.
@@ -228,8 +228,13 @@ def extract_price(text: str) -> str:
             if not number or number.replace(",", "") in _COUNTDOWNS:
                 continue
             found.append((match.start(1), f"₱{number}"))
+    peso_shop = config.currency() == "₱"
     for match in _DOLLAR_PATTERN.finditer(text):
-        found.append((match.start(1), f"${match.group(1)}"))
+        # Speech-to-text writes "100 pesos" as "$100" / "100 dollars" in Taglish lives.
+        found.append((match.start(1), f"{'₱' if peso_shop else '$'}{match.group(1)}"))
+    if peso_shop:
+        for match in re.finditer(r"\$\s?([0-9]{2,5})\b", text):
+            found.append((match.start(1), f"₱{match.group(1)}"))
     if not found:
         return ""
     found.sort()
@@ -610,6 +615,7 @@ def find_candidates(
     max_candidates: int | None = None,
     quality_bar: float | None = None,
     category_bias: dict[str, float] | None = None,
+    language: str = "English",
 ) -> list[dict]:
     """Find scored, sentence-aligned live-selling clips. Pure function."""
     settings = config.load_settings()
@@ -631,6 +637,8 @@ def find_candidates(
 
     duration = max(float(duration or 0.0), max(s["end"] for s in segments))
     length = int(max(1, round(duration + 0.999)))
+    # what this live sells ("shoes"), for titles like "Court shoes · ₱190"
+    noun = copy_service.item_noun(" ".join(str(s.get("text", "")) for s in segments))
 
     signals = signals or {}
     audio_raw = _fit(list((signals.get("audio") or {}).get("score") or []), length)
@@ -745,19 +753,28 @@ def find_candidates(
         )
         arc = 6.0 if (hook_early and payoff_late) else 2.0 if payoff_late else 0.0
         deal = (3.0 if price else 0.0) + (2.0 if offer else 0.0)
-        product_bonus = 3.0 if product is not None else 0.0
+        spoken = "" if product is not None else copy_service.spoken_code(clip_text)
+        product_bonus = 3.0 if product is not None else 1.5 if spoken else 0.0
+        # a complete pitch (what it is + price + sizes or how to order) stands on its own
+        says_sizes = bool(re.search(r"\bsizes?\b", clip_text, re.I))
+        says_order = bool(re.search(r"\b(mine|comment|checkout|basket|cart|order|reserve)\b", clip_text, re.I))
+        pitch = 4.0 if (product is not None or spoken) and price and (says_sizes or says_order) else 0.0
         learned = float(np.clip(category_bias.get(category, 0.0), -6.0, 6.0))
 
         coverage, longest_gap = _speech_stats(segments, start, end)
         dead_air = min(12.0, 20.0 * max(0.0, 0.62 - coverage) + 1.5 * max(0.0, longest_gap - 3.0))
         rollcall = _rollcall_ratio(segments, start, end, seg_cues, index_of)
-        filler = 10.0 * max(0.0, rollcall - 0.35) / 0.65
+        filler = 16.0 * max(0.0, rollcall - 0.3) / 0.7
+        # "5-4-3-2-1 ... confirm" countdowns only make sense to people who were in the live
+        countdowns = len(_COUNTDOWN_RE.findall(clip_text)) + clip_text.count("54321")
+        filler += min(8.0, 3.0 * countdowns) if not offer else 0.0
 
-        score = base + audience + arc + deal + product_bonus + learned - dead_air - filler
+        score = base + audience + arc + deal + product_bonus + pitch + learned - dead_air - filler
         score = round(max(0.0, min(100.0, score)), 1)
         scored.append({
             "start": start, "end": end, "score": score, "text": clip_text, "cues": cues,
-            "category": category, "product": product, "product_name": product_name,
+            "category": category, "product": product, "product_name": product_name, "spoken": spoken,
+            "pitch": pitch,
             "price": price, "offer": offer, "parts": parts, "arc": arc, "deal": deal,
             "learned": learned, "dead_air": dead_air, "filler": filler, "coverage": coverage,
         })
@@ -803,15 +820,19 @@ def find_candidates(
             "product": bool(product is not None),
             "category": category,
             "cue_hits": {key: value.get("hits", [])[:4] for key, value in cues.items()},
+            "complete_pitch": item["pitch"],
         }
+        copy = copy_service.build(item["text"], category, cta, product_name=product_name or item["spoken"],
+                                  price=price, noun=noun, offer=offer, language=language)
         accepted.append(
             {
                 "start_time": round(start, 3),
                 "end_time": round(end, 3),
                 "category": category,
-                "title": _title(product_name, category, item["text"]),
-                "hook": _hook(category, item["text"]),
-                "caption": _caption(product_name, price, offer, category, cta),
+                "title": copy["title"],
+                "hook": copy["hook"],
+                "caption": copy["caption"],
+                "_key": (product_name or item["spoken"]).lower(),
                 "cta": cta,
                 "hashtags": _hashtags(product_name, category, platform),
                 "transcript_evidence": item["text"][:600],
@@ -839,6 +860,20 @@ def find_candidates(
         if len(accepted) >= max_candidates:
             break
 
+    # variety: the 2nd clip of the same product loses a little, the 3rd+ more,
+    # so the top of the list covers more of what was sold
+    counts: dict[str, int] = {}
+    for item in accepted:
+        key = item.pop("_key", "")
+        if not key:
+            continue
+        seen = counts.get(key, 0)
+        repeat = 0.0 if seen == 0 else 3.0 if seen == 1 else 8.0
+        if repeat:
+            item["score"] = round(max(0.0, item["score"] - repeat), 1)
+            item["score_breakdown"]["repeat_penalty"] = repeat
+        counts[key] = seen + 1
+    accepted.sort(key=lambda item: -item["score"])
     for order, item in enumerate(accepted, start=1):
         item["sort_order"] = order
     return accepted

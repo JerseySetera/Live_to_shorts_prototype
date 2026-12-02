@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
+<script>try{var t=localStorage.getItem("lcs-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,11 +18,13 @@
   </a>
   <nav class="nav" id="sidebar" aria-label="Main">
     <a class="nav-link {{ 'active' if in_projects }}" href="/">Projects</a>
+    <a class="nav-link {{ 'active' if nav.startswith('/styles') }}" href="/styles">Styles</a>
     <a class="nav-link {{ 'active' if nav.startswith('/deliveries') }}" href="/deliveries">Deliveries</a>
     <a class="nav-link {{ 'active' if nav.startswith('/analytics') }}" href="/analytics">Insights</a>
     <a class="nav-link {{ 'active' if nav.startswith('/settings') }}" href="/settings">Settings</a>
   </nav>
   <div class="topnav-actions">
+    <button class="theme-btn" id="theme-toggle" type="button" aria-label="Switch light or dark mode" title="Light / dark">◐</button>
     <a class="btn btn-primary" href="/projects/new" aria-label="New project">+ <span class="btn-label">New project</span></a>
     <button class="icon-btn" id="menu-toggle" aria-label="Open menu" aria-controls="sidebar">☰</button>
   </div>
@@ -55,6 +58,13 @@
 </main>
 
 <script src="/static/js/app.js?v={{ static_version }}"></script>
+<script>
+document.getElementById("theme-toggle").addEventListener("click", function () {
+  var root = document.documentElement, next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  root.setAttribute("data-theme", next);
+  try { localStorage.setItem("lcs-theme", next); } catch (e) {}
+});
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

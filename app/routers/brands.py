@@ -83,7 +83,7 @@ async def update_brand(request: Request, brand_id: int, db: Session = Depends(ge
     if form.get("clear_accent"):
         brand.accent_color = ""
     preset = str(form.get("caption_preset", "") or "").strip()
-    brand.caption_preset = preset if preset in ass_service.PRESETS else ""
+    brand.caption_preset = preset if ass_service.is_preset(preset) else ""
     brand.live_schedule = str(form.get("live_schedule", "") or "").strip()[:120]
     brand.teaser_enabled = form.get("teaser_enabled") in ("on", "1", "true")
     brand.teaser_text = str(form.get("teaser_text", "") or "").strip()[:160]
@@ -147,7 +147,7 @@ def brand_preview(brand_id: int, db: Session = Depends(get_db)):
     preset = ass_service.resolve_preset(brand.caption_preset or config.load_settings().get("caption_style"))
     background = _preview_background()
     key = hashlib.sha1("|".join([
-        preset, brand.accent_color, brand.handle, brand.logo_path, config.APP_VERSION,
+        preset, ass_service.preset_fingerprint(preset), brand.accent_color, brand.handle, brand.logo_path, config.APP_VERSION,
         str(background.stat().st_mtime) if background else "none",
     ]).encode("utf-8")).hexdigest()[:12]
     out = config.TEMP_DIR / "style_previews" / f"brand_{brand.id}_{key}.png"

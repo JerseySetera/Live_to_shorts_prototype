@@ -209,6 +209,7 @@
       {% if transcript %}
         {% if transcript.origin == 'manual' %}<div class="note note-warn" style="margin-bottom:10px">Timing was estimated from pasted text, so captions may drift slightly.</div>{% endif %}
         <div class="clip-editor" style="max-height:180px; overflow:auto; margin-bottom:12px"><p class="small muted" style="margin:0">{{ transcript_preview }}</p></div>
+        <a class="btn btn-primary btn-sm" href="/projects/{{ project.id }}/transcript" style="margin-bottom:14px">Fix wrong words</a>
       {% endif %}
       <div class="grid grid-2">
         <form method="post" action="/projects/{{ project.id }}/transcript/manual">

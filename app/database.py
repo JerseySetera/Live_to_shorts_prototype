@@ -74,6 +74,7 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("clients", "teaser_text", "VARCHAR(160) NOT NULL DEFAULT ''"),
     ("clients", "word_fixes", "TEXT NOT NULL DEFAULT ''"),
     ("projects", "orders_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("clips", "captions_stale", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 _INDEXES: list[str] = [

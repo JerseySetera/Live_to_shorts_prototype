@@ -192,6 +192,8 @@ DEFAULT_SETTINGS: dict = {
     "price_badge_enabled": True,
     "cta_banner_enabled": True,
     "watermark_text": "",
+    # Shown on price stickers; "$" is read as pesos in a peso shop.
+    "currency": "₱",
     # --- performance --------------------------------------------------------
     # Use the GPU video decoder (NVIDIA CUDA) for analysis when present; the
     # app falls back to the CPU automatically if it fails.
@@ -252,6 +254,21 @@ def load_settings() -> dict:
     if os.getenv("WHISPER_MODEL"):
         settings["whisper_model"] = os.environ["WHISPER_MODEL"]
     return settings
+
+
+_currency_cache: dict = {"mtime": None, "value": "₱"}
+
+
+def currency() -> str:
+    """The shop's currency symbol (cached on the settings file's timestamp)."""
+    try:
+        mtime = SETTINGS_FILE.stat().st_mtime if SETTINGS_FILE.exists() else 0.0
+    except OSError:
+        mtime = 0.0
+    if _currency_cache["mtime"] != mtime:
+        _currency_cache["value"] = str(load_settings().get("currency") or "₱")
+        _currency_cache["mtime"] = mtime
+    return _currency_cache["value"]
 
 
 def save_settings(updates: dict) -> dict:

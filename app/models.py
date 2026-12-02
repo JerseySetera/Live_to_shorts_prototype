@@ -328,6 +328,8 @@ class Clip(Base):
     caption_preset: Mapped[str] = mapped_column(String(30), default="", nullable=False)
     # Length of the rendered MP4 (shorter than end-start when pauses were cut).
     rendered_duration: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # True after the transcript was fixed under this clip: re-render to update its captions
+    captions_stale: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # The price burned into the current render, to catch stale stickers.
     rendered_price: Mapped[str] = mapped_column(String(80), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(20), default=ClipStatus.CANDIDATE, nullable=False, index=True)

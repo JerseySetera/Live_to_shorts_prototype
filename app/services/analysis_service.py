@@ -424,6 +424,7 @@ def analyze_project(
         chat=chat,
         products=products,
         platform=project.platform or "TikTok Live",
+        language=project.language or "English",
         layout=layout,
         max_candidates=int(payload.get("max_candidates") or 0) or None,
         quality_bar=payload.get("quality_bar"),

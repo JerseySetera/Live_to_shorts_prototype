@@ -71,8 +71,9 @@
           {% if c.price_text %}<span class="pill pill-accent">{{ c.price_text }}</span>{% endif %}
         </div>
         {% if c.id in repeats %}<div class="small" style="color:var(--warn)" title="TikTok and Shopee show near-identical shoppable videos to fewer people">Looks like a repeat of "{{ clip_titles[repeats[c.id][0]] }}" ({{ repeats[c.id][1] }}). Post them on different days, or keep one.</div>{% endif %}
+        {% if c.captions_stale %}<div class="small" style="color:var(--warn)">Words were fixed in this clip: re-render to update its captions.</div>{% endif %}
         {% if c.id in stale_prices %}<div class="small" style="color:var(--warn)">Old price in this clip: {{ stale_prices[c.id][0] }}, now {{ stale_prices[c.id][1] }}</div>{% endif %}
-        {% if c.last_error %}<div class="small" style="color:#ffb0b8">{{ c.last_error[:160] }}</div>{% endif %}
+        {% if c.last_error %}<div class="small" style="color:var(--err-ink)">{{ c.last_error[:160] }}</div>{% endif %}
         <div class="clip-actions">
           {% if c.status == 'RENDERED' %}
           <form method="post" action="/clips/{{ c.id }}/action"><input type="hidden" name="action" value="approve">
@@ -193,6 +194,7 @@
         </div>
         <div class="field-hint" id="range-status" data-min="{{ clip_min }}" data-max="{{ clip_max }}" style="margin:0 0 12px">{{ clip_min }}–{{ clip_max }} seconds</div>
 
+        <a class="btn btn-sm btn-block" id="f-fixwords" href="/projects/{{ project.id }}/transcript" style="margin-bottom:12px">Fix wrong words in this clip</a>
         <div class="field"><label for="f-title">Title</label><input type="text" name="title" maxlength="255" id="f-title"></div>
         <div class="field">
           <label for="f-hook">Hook (on screen for the first seconds)</label>
@@ -262,6 +264,12 @@
     <b>{{ to_check | length }}</b> to check ·
     <b>{{ approved | length }}</b> approved
   </div>
+  {% set stale_words = selected | selectattr('captions_stale') | list %}
+  {% if stale_words %}
+  <form method="post" action="/projects/{{ project.id }}/clips/rerender-captions">
+    <button class="btn btn-warn">Re-render {{ stale_words | length }} with fixed words</button>
+  </form>
+  {% endif %}
   {% if stale_prices %}
   <form method="post" action="/projects/{{ project.id }}/clips/refresh-prices">
     <button class="btn btn-warn">Update {{ stale_prices | length }} old price{{ '' if stale_prices | length == 1 else 's' }}</button>
@@ -358,6 +366,8 @@
       document.getElementById("f-subs").checked = card.getAttribute("data-subs") === "1";
       document.getElementById("f-pauses").checked = card.getAttribute("data-pauses") !== "0";
       setValue("f-preset", card.getAttribute("data-preset") || "");
+      var fix = document.getElementById("f-fixwords");
+      if (fix) fix.href = "/projects/{{ project.id }}/transcript?start=" + card.getAttribute("data-start") + "&end=" + card.getAttribute("data-end");
       var listed = PRODUCT_PRICES[card.getAttribute("data-product")];
       var note = document.getElementById("f-price-note");
       note.hidden = !listed;

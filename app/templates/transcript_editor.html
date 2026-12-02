@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<a class="back-link" href="{{ '/projects/%d/clips' % project.id if clip else '/projects/%d' % project.id }}">← {{ 'Review' if clip else project.project_name }}</a>
+<div class="page-head">
+  <div>
+    <h1>Fix words</h1>
+    <div class="sub">{% if clip %}The lines in "{{ clip.title }}".{% else %}Correct anything speech-to-text heard wrong.{% endif %}
+      Captions use these words; changed clips can be re-rendered in one click.</div>
+  </div>
+  {% if stale %}
+  <form method="post" action="/projects/{{ project.id }}/clips/rerender-captions">
+    <button class="btn btn-primary">Re-render {{ stale | length }} clip{{ '' if stale | length == 1 else 's' }} with fixed words</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block content %}
+{% if not transcript %}
+<div class="empty">No transcript yet. Press <strong>Find clips</strong> on the <a href="/projects/{{ project.id }}">project page</a> first.</div>
+{% else %}
+<div class="editor-layout">
+  <aside class="editor-side">
+    {% if video_url %}
+    <div class="card editor-video">
+      <video id="tx-player" controls preload="metadata" src="{{ video_url }}"></video>
+      <p class="small faint" style="margin:8px 0 0">Click a time to hear that line.</p>
+    </div>
+    {% endif %}
+    <form class="card section" method="post" action="/projects/{{ project.id }}/transcript/replace">
+      <h2>Replace a word everywhere</h2>
+      {% for k in ('q', 'start', 'end') %}{% if request.query_params.get(k) %}<input type="hidden" name="{{ k }}" value="{{ request.query_params.get(k) }}">{% endif %}{% endfor %}
+      <div class="field"><label for="rp-find">Wrong word</label><input id="rp-find" type="text" name="find" placeholder="Lakos" required></div>
+      <div class="field"><label for="rp-replace">Correct word</label><input id="rp-replace" type="text" name="replace" placeholder="Lacoste"></div>
+      {% if has_brand %}
+      <label class="check"><input type="checkbox" name="remember" checked><span>Also fix it in future lives of {{ project.client.name }}</span></label>
+      {% endif %}
+      <button class="btn btn-block">Replace everywhere</button>
+    </form>
+  </aside>
+
+  <section>
+    <form class="tx-search" method="get" action="/projects/{{ project.id }}/transcript">
+      {% if start is not none %}<input type="hidden" name="start" value="{{ start }}"><input type="hidden" name="end" value="{{ end }}">{% endif %}
+      <input type="search" name="q" value="{{ q }}" placeholder="Find a word in the transcript" aria-label="Find a word">
+      <button class="btn">Find</button>
+      {% if q or start is not none %}<a class="btn btn-ghost" href="/projects/{{ project.id }}/transcript">Show all {{ total }} lines</a>{% endif %}
+    </form>
+
+    {% if not rows %}
+    <div class="empty">No line matches "{{ q }}".</div>
+    {% else %}
+    <form method="post" action="/projects/{{ project.id }}/transcript/edit" id="tx-form">
+      {% for k in ('q', 'start', 'end', 'page') %}{% if request.query_params.get(k) %}<input type="hidden" name="{{ k }}" value="{{ request.query_params.get(k) }}">{% endif %}{% endfor %}
+      <div class="tx-list card">
+        {% for i, s in rows %}
+        <div class="tx-row">
+          <button type="button" class="tx-time" data-t="{{ s.start }}" title="Play from here">{{ s.start | mmss }}</button>
+          <input type="text" class="tx-text" name="seg_{{ i }}" value="{{ s.text }}" data-orig="{{ s.text }}" aria-label="Line at {{ s.start | mmss }}">
+        </div>
+        {% endfor %}
+      </div>
+      <div class="tx-savebar" id="tx-savebar" hidden>
+        <span><strong id="tx-count">0</strong> line(s) changed. Clear a line to delete it.</span>
+        <button class="btn btn-primary">Save changes</button>
+      </div>
+    </form>
+    {% if pages > 1 %}
+    <nav class="pager" aria-label="Pages">
+      {% for p in range(1, pages + 1) %}
+      <a class="{{ 'active' if p == page }}" href="?page={{ p }}{% if q %}&q={{ q | urlencode }}{% endif %}">{{ p }}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    <p class="small faint">{{ matches }} of {{ total }} lines{% if pages > 1 %} · page {{ page }} of {{ pages }}{% endif %}</p>
+    {% endif %}
+  </section>
+</div>
+{% endif %}
+
+<script>
+(function () {
+  var player = document.getElementById("tx-player");
+  document.querySelectorAll(".tx-time").forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (!player) return;
+      player.currentTime = parseFloat(b.getAttribute("data-t")) || 0;
+      player.play();
+    });
+  });
+  var bar = document.getElementById("tx-savebar"), count = document.getElementById("tx-count");
+  function update() {
+    var n = 0;
+    document.querySelectorAll(".tx-text").forEach(function (el) {
+      var changed = el.value !== el.getAttribute("data-orig");
+      el.classList.toggle("is-changed", changed);
+      if (changed) n++;
+    });
+    if (bar) { bar.hidden = n === 0; count.textContent = n; }
+  }
+  document.querySelectorAll(".tx-text").forEach(function (el) { el.addEventListener("input", update); });
+  var form = document.getElementById("tx-form");
+  if (form) form.addEventListener("submit", function () {
+    // only send the lines that changed
+    document.querySelectorAll(".tx-text").forEach(function (el) {
+      if (el.value === el.getAttribute("data-orig")) el.disabled = true;
+    });
+  });
+  window.addEventListener("beforeunload", function (e) {
+    if (bar && !bar.hidden && !(form && form.dataset.sending)) { e.preventDefault(); e.returnValue = ""; }
+  });
+  if (form) form.addEventListener("submit", function () { form.dataset.sending = "1"; });
+})();
+</script>
+{% endblock %}

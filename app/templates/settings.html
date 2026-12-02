@@ -16,13 +16,14 @@
     {# ------------------------------------------------------ clip look #}
     <section class="card section" id="clip-style">
       <h2>How clips look</h2>
-      <p class="small muted" style="margin-top:0">Caption &amp; CTA style, previewed on a frame from your latest video.</p>
+      <p class="small muted" style="margin-top:0">Caption &amp; CTA style, previewed on a frame from your latest video.
+        <a href="/styles">Design your own style →</a></p>
       <div class="style-grid" style="margin-bottom:18px">
         {% for p in caption_presets %}
         <label class="style-card">
           <input type="radio" name="caption_style" value="{{ p.key }}" {% if current_preset == p.key %}checked{% endif %}>
           <img src="/settings/style-preview/{{ p.key }}.png" alt="{{ p.label }} preview" loading="lazy" width="180" height="320">
-          <span class="style-name">{{ p.label }}</span>
+          <span class="style-name">{{ p.label }}{% if p.custom %} <span class="pill pill-accent">Mine</span>{% endif %}</span>
           <span class="style-desc">{{ p.description }}</span>
         </label>
         {% endfor %}

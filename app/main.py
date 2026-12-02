@@ -29,6 +29,8 @@ from app.routers import (
     projects,
     settings,
     support,
+    styles,
+    transcript_edit,
     uploads,
 )
 from app.services import job_service, share_service, watch_service
@@ -146,6 +148,8 @@ def create_app() -> FastAPI:
     app.include_router(support.router)
     app.include_router(brands.router)
     app.include_router(insights.router)
+    app.include_router(transcript_edit.router)
+    app.include_router(styles.router)
 
     # ---------------------------------------------------------- media files --
     @app.get("/media/{file_path:path}", include_in_schema=False)

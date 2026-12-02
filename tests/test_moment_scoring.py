@@ -23,7 +23,7 @@ from app.services import analysis_service, livesell_service as ls
         ("This is retail price right now for 195.", "₱195"),
         ("Only ₱1,299 today", "₱1,299"),
         # the deal price comes after the reference price
-        ("This is original price, 190. If you buy six pairs, it's only 100 dollars each.", "$100"),
+        ("This is original price, 190. If you buy six pairs, it's only 100 dollars each.", "₱100"),
         # sizes and countdowns are not prices
         ("Men size 9, 9.5, 10, 10.5, 11.", ""),
         ("54321, 54321, 9.5 confirm.", ""),

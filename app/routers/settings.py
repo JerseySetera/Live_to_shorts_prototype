@@ -96,7 +96,7 @@ def style_preview(preset: str):
     from fastapi import HTTPException
     from fastapi.responses import FileResponse
 
-    if preset not in ass_service.PRESETS:
+    if not ass_service.is_preset(preset):
         raise HTTPException(status_code=404, detail="Unknown preset")
     background = _preview_background()
     stamp = "none"
@@ -108,7 +108,7 @@ def style_preview(preset: str):
     import json as _json
 
     design = hashlib.sha1(
-        (_json.dumps(ass_service.PRESETS, sort_keys=True) + config.APP_VERSION).encode("utf-8")
+        (ass_service.preset_fingerprint(preset) + config.APP_VERSION).encode("utf-8")
     ).hexdigest()[:10]
     out = config.TEMP_DIR / "style_previews" / f"{preset}_{stamp}_{design}.png"
     if not out.exists():

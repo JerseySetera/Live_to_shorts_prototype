@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow">Clip styles</div>
+    <h1>Pick a look for your clips</h1>
+    <div class="sub">Captions, hook, price sticker and buy button, previewed on a frame from your latest live.</div>
+  </div>
+  <a class="btn btn-primary" href="/styles/new?base={{ current }}">+ Design your own</a>
+</div>
+{% endblock %}
+
+{% macro style_card(p) %}
+<article class="look-card {{ 'is-current' if p.key == current }}">
+  <div class="look-media">
+    <img src="/settings/style-preview/{{ p.key }}.png" alt="{{ p.label }} preview" loading="lazy" width="270" height="480">
+    {% if p.key == current %}<span class="look-flag">In use</span>{% elif p.custom %}<span class="look-flag look-flag-mine">Mine</span>{% endif %}
+  </div>
+  <div class="look-body">
+    <h3>{{ p.label }}</h3>
+    {% if p.description %}<p>{{ p.description }}</p>{% endif %}
+  </div>
+  <div class="look-actions">
+    {% if p.key != current %}
+    <form method="post" action="/styles/{{ p.key }}/default"><button class="btn btn-primary btn-sm">Use this</button></form>
+    {% endif %}
+    {% if p.custom %}
+    <a class="btn btn-sm" href="/styles/{{ p.key }}/edit">Edit</a>
+    <form method="post" action="/styles/{{ p.key }}/delete" onsubmit="return confirm('Delete {{ p.label }}?')"><button class="btn btn-ghost btn-sm">Delete</button></form>
+    {% else %}
+    <a class="btn btn-sm" href="/styles/new?base={{ p.key }}">Customize</a>
+    {% endif %}
+  </div>
+</article>
+{% endmacro %}
+
+{% block content %}
+{% if mine %}
+<section class="shelf">
+  <div class="shelf-head"><h2>My styles</h2><span class="faint small">{{ mine | length }} saved</span></div>
+  <div class="look-grid">{% for p in mine %}{{ style_card(p) }}{% endfor %}</div>
+</section>
+{% endif %}
+
+<section class="shelf">
+  <div class="shelf-head"><h2>Ready-made</h2><span class="faint small">{{ builtin | length }} styles · press Customize to make one your own</span></div>
+  <div class="look-grid">{% for p in builtin %}{{ style_card(p) }}{% endfor %}</div>
+</section>
+{% endblock %}
