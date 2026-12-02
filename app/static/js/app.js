@@ -9,7 +9,8 @@
   var sidebar = document.getElementById("sidebar");
   if (toggle && sidebar) {
     toggle.addEventListener("click", function () {
-      sidebar.classList.toggle("open");
+      var open = sidebar.classList.toggle("open");
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
     });
   }
 
@@ -47,6 +48,9 @@
 
   if (dropzone && fileInput) {
     dropzone.addEventListener("click", function () { fileInput.click(); });
+    dropzone.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
+    });
     dropzone.addEventListener("dragover", function (e) {
       e.preventDefault(); dropzone.classList.add("drag");
     });
@@ -231,21 +235,6 @@
       }
     });
 
-    // Live range readout when the operator scrubs.
-    if (startInput && endInput) {
-      [startInput, endInput].forEach(function (input) {
-        input.addEventListener("change", function () {
-          var r = currentRange();
-          var status = document.getElementById("range-status");
-          if (status && !isNaN(r.start) && !isNaN(r.end)) {
-            var d = r.end - r.start;
-            status.textContent = "Duration " + d.toFixed(1) + "s" +
-              (d < 15 ? " (min 15s)" : d > 45 ? " (max 45s)" : " ✓");
-            status.style.color = d < 15 || d > 45 ? "#f5b544" : "#35d07f";
-          }
-        });
-      });
-    }
   }
 
   /* ------------------------------------------------------ upload check --- */

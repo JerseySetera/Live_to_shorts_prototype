@@ -12,6 +12,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
+from app.services import journey_service
 from app import config
 from app.database import get_db
 from app.models import Project
@@ -134,6 +135,8 @@ templates.env.filters.update(
         "fmt_bytes": fmt_bytes,
         "fmt_date": fmt_date,
         "status_class": status_class,
+        "project_label": journey_service.project_label,
+        "clip_label": journey_service.clip_label,
         "media_url": media_url,
         "e": lambda v: html.escape(str(v if v is not None else "")),
     }

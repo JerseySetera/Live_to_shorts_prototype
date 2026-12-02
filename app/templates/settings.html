@@ -1,294 +1,212 @@
 {% extends "base.html" %}
-{% block content %}
 
-<div class="grid grid-3">
-  <div class="span-2">
-
-    <div class="card section">
-      <div class="card-head">
-        <h2>Clip detection</h2>
-        <span class="pill pill-info">{{ export_size[0] }}×{{ export_size[1] }}</span>
-      </div>
-      <form method="post" action="/settings">
-        <div class="field-row">
-          <div class="field">
-            <label>Quality bar (0–100)</label>
-            <input type="number" name="quality_bar" min="0" max="100" value="{{ settings.quality_bar }}">
-            <div class="field-hint">Only moments at or above this score become clips. Every moment above the bar is kept.</div>
-          </div>
-          <div class="field">
-            <label>Target clip count</label>
-            <input type="number" name="clip_target_count" min="1" max="40" value="{{ settings.clip_target_count }}">
-            <div class="field-hint">A goal for the delivery set, not a hard cap. At least 1 approved clip is required.</div>
-          </div>
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label>Minimum clip length (seconds)</label>
-            <input type="number" name="clip_min_seconds" min="5" max="600" value="{{ settings.clip_min_seconds }}">
-          </div>
-          <div class="field">
-            <label>Maximum clip length (seconds)</label>
-            <input type="number" name="clip_max_seconds" min="8" max="900" value="{{ settings.clip_max_seconds }}">
-          </div>
-          <div class="field">
-            <label>Target clip length (seconds)</label>
-            <input type="number" name="clip_target_seconds" min="5" max="900" value="{{ settings.clip_target_seconds }}">
-          </div>
-        </div>
-
-        <div class="field">
-          <label>Max candidates per analysis</label>
-          <input type="number" name="max_candidates" min="1" max="200" value="{{ settings.max_candidates }}">
-        </div>
-
-        <label class="check">
-          <input type="checkbox" name="analysis_audio" {% if settings.analysis_audio %}checked{% endif %}>
-          <span><strong>Audio energy</strong> — laughter, shouts, price announcements, fast talking</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="analysis_visual" {% if settings.analysis_visual %}checked{% endif %}>
-          <span><strong>Visual change</strong> — scene cuts, product held up, demo close-ups</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="analysis_chat" {% if settings.analysis_chat %}checked{% endif %}>
-          <span><strong>Chat replay</strong> — questions, "sold out?", size requests, emoji bursts (when a chat file is imported)</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="llm_copy_enabled" {% if settings.llm_copy_enabled %}checked{% endif %}>
-          <span><strong>Polish copy with local Ollama</strong> when available (timestamps never change)</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="llm_rerank" {% if settings.llm_rerank %}checked{% endif %}>
-          <span><strong>Rerank the top 8 with local Ollama</strong>: compares the finalists side by side and adds up to +6 points (needs Ollama on; uses ~5 GB RAM briefly)</span>
-        </label>
-
-        <hr style="border:none; border-top:1px solid var(--border); margin:18px 0">
-
-        <div class="field-row">
-          <div class="field">
-            <label>Render mode</label>
-            <select name="export_mode">
-              <option value="standard" {% if settings.export_mode == 'standard' %}selected{% endif %}>
-                Standard — 1080×1920 (final delivery)
-              </option>
-              <option value="preview" {% if settings.export_mode == 'preview' %}selected{% endif %}>
-                Preview — 540×960 (faster local drafts)
-              </option>
-            </select>
-            <div class="field-hint">Both modes are 9:16, 30 fps, H.264 + AAC MP4.</div>
-          </div>
-          <div class="field">
-            <label>Default framing layout</label>
-            <select name="default_layout">
-              {% for l in layouts %}<option value="{{ l }}" {% if settings.default_layout == l %}selected{% endif %}>{{ l }}</option>{% endfor %}
-            </select>
-            <div class="field-hint">crop · blur_pad · split (seller + product card) · vertical</div>
-          </div>
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label>x264 preset</label>
-            <select name="video_preset">
-              {% for p in ['ultrafast','superfast','veryfast','faster','fast','medium'] %}
-              <option value="{{ p }}" {% if settings.video_preset == p %}selected{% endif %}>{{ p }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="field">
-            <label>CRF (lower = better quality)</label>
-            <input type="number" name="video_crf" min="14" max="34" value="{{ settings.video_crf }}">
-          </div>
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label>Default language</label>
-            <select name="default_language">
-              {% for l in languages %}<option value="{{ l }}" {% if settings.default_language == l %}selected{% endif %}>{{ l }}</option>{% endfor %}
-            </select>
-          </div>
-          <div class="field">
-            <label>Whisper model (used for transcription)</label>
-            <select name="whisper_model">
-              {% for m in whisper_models %}
-              <option value="{{ m }}" {% if settings.whisper_model == m %}selected{% endif %}>{{ m }}</option>
-              {% endfor %}
-            </select>
-          </div>
-        </div>
-
-        <div class="field">
-          <label>Local Ollama model (optional copy polish)</label>
-          <input type="text" name="ollama_model" value="{{ settings.ollama_model }}"
-                 placeholder="llama3.2" list="ollama-models">
-          <datalist id="ollama-models">
-            {% for m in (ollama.get('models') or []) %}<option value="{{ m }}">{% endfor %}
-          </datalist>
-          <div class="field-hint">Endpoint: <span class="mono">{{ settings.ollama_url }}</span> (local only)</div>
-        </div>
-
-        <hr style="border:none; border-top:1px solid var(--border); margin:18px 0">
-
-        <label class="check">
-          <input type="checkbox" name="burn_subtitles" {% if settings.burn_subtitles %}checked{% endif %}>
-          <span><strong>Burn subtitles</strong> into rendered clips (word-synced when word timestamps exist)</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="whisper_word_timestamps" {% if settings.whisper_word_timestamps %}checked{% endif %}>
-          <span><strong>Word timestamps</strong> — enables karaoke-style word highlighting</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="add_hook_overlay" {% if settings.add_hook_overlay %}checked{% endif %}>
-          <span><strong>Hook / CTA overlay</strong> at the top of each rendered clip</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="price_badge_enabled" {% if settings.price_badge_enabled %}checked{% endif %}>
-          <span><strong>Price badge</strong> — show the clip's price text as a burned-in badge</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="cta_banner_enabled" {% if settings.cta_banner_enabled %}checked{% endif %}>
-          <span><strong>CTA banner</strong> — show the clip's call to action near the bottom</span>
-        </label>
-
-        <hr style="border:none; border-top:1px solid var(--border); margin:18px 0">
-
-        <div class="field" id="clip-style">
-          <label>Caption &amp; CTA style</label>
-          <div class="field-hint" style="margin-bottom:10px">
-            Rendered by the same engine as your clips{% if caption_presets %}, on a frame from your latest upload{% endif %}.
-            You can override it per clip in the clip editor.
-          </div>
-          <div class="style-grid">
-            {% for p in caption_presets %}
-            <label class="style-card">
-              <input type="radio" name="caption_style" value="{{ p.key }}" {% if current_preset == p.key %}checked{% endif %}>
-              <img src="/settings/style-preview/{{ p.key }}.png" alt="{{ p.label }} preview" loading="lazy" width="180" height="320">
-              <span class="style-name">{{ p.label }}</span>
-              <span class="style-desc">{{ p.description }}</span>
-            </label>
-            {% endfor %}
-          </div>
-        </div>
-
-        <div class="field">
-          <label>Remove pauses (jump cuts)</label>
-          <select name="pause_removal">
-            {% for value, label in pause_modes %}
-            <option value="{{ value }}" {% if settings.pause_removal == value %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-          </select>
-          <div class="field-hint">
-            Cuts dead air out of rendered clips so they play at short-video pace. Only quiet gaps between
-            words are cut (a loud reaction is kept); captions stay synced. Turn it off per clip for a
-            silent product reveal.
-          </div>
-        </div>
-
-        <div class="field-row" style="margin-top:14px">
-          <div class="field">
-            <label>Caption size (64 = preset default)</label>
-            <input type="number" name="subtitle_font_size" min="38" max="102" value="{{ settings.subtitle_font_size or 64 }}">
-          </div>
-          <div class="field">
-            <label>Hook size (70 = preset default)</label>
-            <input type="number" name="hook_font_size" min="42" max="112" value="{{ settings.hook_font_size or 70 }}">
-          </div>
-        </div>
-
-        <div class="field">
-          <label>Watermark text (optional)</label>
-          <input type="text" name="watermark_text" maxlength="60" value="{{ settings.watermark_text }}" placeholder="e.g. @yourbrand">
-          <div class="field-hint">Burned into a corner of every rendered clip. Leave empty for none.</div>
-        </div>
-
-        <button class="btn btn-primary" type="submit">Save settings</button>
-      </form>
-    </div>
-
-    <div class="card section">
-      <div class="card-head"><h2>Local storage</h2></div>
-      <dl class="kv">
-        <dt>Data directory</dt><dd class="mono tiny">{{ data_dir }}</dd>
-        <dt>Database</dt><dd class="mono tiny">{{ database_file }}</dd>
-        <dt>Uploads</dt><dd class="mono tiny">data/uploads/</dd>
-        <dt>Product photos</dt><dd class="mono tiny">data/products/</dd>
-        <dt>Chat replay</dt><dd class="mono tiny">data/chat/</dd>
-        <dt>Analysis JSON</dt><dd class="mono tiny">data/analysis/</dd>
-        <dt>Thumbnails</dt><dd class="mono tiny">data/thumbnails/</dd>
-        <dt>Transcripts</dt><dd class="mono tiny">data/transcripts/</dd>
-        <dt>Rendered clips</dt><dd class="mono tiny">data/clips/</dd>
-        <dt>Exports (ZIP)</dt><dd class="mono tiny">data/exports/</dd>
-      </dl>
-      <div class="note" style="margin-top:12px">
-        Nothing is uploaded anywhere: the app binds to <span class="mono">127.0.0.1</span> only and there is
-        no cloud storage, cloud database or external API in the default configuration.
-      </div>
-    </div>
-  </div>
-
+{% block page_head %}
+<div class="page-head">
   <div>
-    <div class="card section">
-      <div class="card-head"><h2>Dependency checks</h2></div>
-      <dl class="kv">
-        <dt>FFmpeg</dt>
-        <dd>{% if ffmpeg.available %}<span class="pill pill-ok">found</span><div class="mono tiny faint">{{ ffmpeg.ffmpeg }}</div>
-            {% else %}<span class="pill pill-err">missing</span><div class="tiny" style="color:#ffb3b6">{{ ffmpeg.message }}</div>{% endif %}</dd>
-        <dt>FFprobe</dt>
-        <dd>{% if ffmpeg.ffprobe %}<span class="pill pill-ok">found</span><div class="mono tiny faint">{{ ffmpeg.ffprobe }}</div>
-            {% else %}<span class="pill pill-err">missing</span>{% endif %}</dd>
-        <dt>faster-whisper</dt>
-        <dd>{% if whisper.available %}<span class="pill pill-ok">installed</span>
-            {% else %}<span class="pill pill-warn">not installed</span><div class="tiny faint">{{ whisper.message }}</div>{% endif %}</dd>
-        <dt>Ollama</dt>
-        <dd>{% if ollama.available %}<span class="pill pill-ok">connected</span>
-            {% else %}<span class="pill pill-warn">offline</span><div class="tiny faint">{{ ollama.message }}</div>{% endif %}</dd>
-        <dt>Application</dt><dd class="mono tiny">v{{ app_version }}</dd>
-      </dl>
-      <div class="note note-warn" style="margin-top:12px">
-        <strong>Graceful fallbacks:</strong> detection needs only a transcript. Without Whisper you can paste a
-        transcript or import an SRT. Without Ollama the deterministic copy is used. FFmpeg is the only hard
-        requirement for upload validation and video rendering.
-      </div>
-    </div>
-
-    <div class="card section">
-      <div class="card-head"><h2>How detection scores a moment</h2></div>
-      <ol class="small muted" style="padding-left:18px; line-height:1.9; margin:0">
-        <li><strong>Transcript cues</strong> — price drops, bundles, scarcity, objections, try-ons, CTAs.</li>
-        <li><strong>Audio energy</strong> — excitement and volume around the sentence.</li>
-        <li><strong>Visual change</strong> — scene cuts and product close-ups.</li>
-        <li><strong>Chat replay</strong> — buyer intent and emoji bursts.</li>
-        <li><strong>Product catalog</strong> — a named product, real price and offer.</li>
-      </ol>
-      <div class="field-hint" style="margin-top:8px">
-        Scores are deterministic and fully local. Ollama only rewrites copy for the best few.
-      </div>
-    </div>
-
-    <div class="card section">
-      <div class="card-head"><h2>FFmpeg setup (Windows)</h2></div>
-      <ol class="small muted" style="padding-left:18px; line-height:1.9; margin:0">
-        <li>Open PowerShell</li>
-        <li><code>winget install Gyan.FFmpeg</code></li>
-        <li>Restart the terminal</li>
-        <li>Re-run <code>python run.py --check</code></li>
-      </ol>
-      <div class="field-hint" style="margin-top:8px">
-        Or unzip a static build and set <span class="mono">LTS_FFMPEG_DIR</span> to its <span class="mono">bin</span> folder.
-      </div>
-    </div>
-
-    <div class="card section">
-      <div class="card-head"><h2>Reset</h2></div>
-      <p class="tiny faint">Puts settings back to factory defaults (does not touch your data).</p>
-      <form method="post" action="/settings/reset" data-confirm="Reset all settings to defaults?">
-        <button class="btn btn-danger btn-block">Reset settings</button>
-      </form>
-    </div>
+    <h1>Settings</h1>
+    <div class="sub">Defaults for every project. Each clip can still be changed on its own in Review.</div>
   </div>
 </div>
+{% endblock %}
 
+{% block content %}
+<div class="grid grid-3" style="align-items:start">
+  <form class="span-2" method="post" action="/settings" id="settings-form">
+
+    {# ------------------------------------------------------ clip look #}
+    <section class="card section" id="clip-style">
+      <h2>How clips look</h2>
+      <p class="small muted" style="margin-top:0">Caption &amp; CTA style, previewed on a frame from your latest video.</p>
+      <div class="style-grid" style="margin-bottom:18px">
+        {% for p in caption_presets %}
+        <label class="style-card">
+          <input type="radio" name="caption_style" value="{{ p.key }}" {% if current_preset == p.key %}checked{% endif %}>
+          <img src="/settings/style-preview/{{ p.key }}.png" alt="{{ p.label }} preview" loading="lazy" width="180" height="320">
+          <span class="style-name">{{ p.label }}</span>
+          <span class="style-desc">{{ p.description }}</span>
+        </label>
+        {% endfor %}
+      </div>
+
+      <div class="field">
+        <label for="s-pauses">Cut the pauses (jump cuts)</label>
+        <select id="s-pauses" name="pause_removal">
+          {% for value, label in pause_modes %}<option value="{{ value }}" {% if settings.pause_removal == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <div class="field-hint">Removes dead air between words so clips play at short-video pace. Loud moments are kept and captions stay in sync.</div>
+      </div>
+
+      <label class="check"><input type="checkbox" name="burn_subtitles" {% if settings.burn_subtitles %}checked{% endif %}>
+        <span><strong>Captions</strong>, word by word as the seller speaks</span></label>
+      <label class="check"><input type="checkbox" name="add_hook_overlay" {% if settings.add_hook_overlay %}checked{% endif %}>
+        <span><strong>Hook</strong> at the top for the first seconds</span></label>
+      <label class="check"><input type="checkbox" name="price_badge_enabled" {% if settings.price_badge_enabled %}checked{% endif %}>
+        <span><strong>Price sticker</strong> when the clip has a price or deal</span></label>
+      <label class="check"><input type="checkbox" name="cta_banner_enabled" {% if settings.cta_banner_enabled %}checked{% endif %}>
+        <span><strong>Call to action</strong> at the end ("Comment MINE")</span></label>
+
+      <div class="field-row" style="margin-top:16px">
+        <div class="field">
+          <label for="s-cap-size">Caption size</label>
+          <input id="s-cap-size" type="number" name="subtitle_font_size" min="38" max="102" value="{{ settings.subtitle_font_size or 64 }}">
+          <div class="field-hint">64 is the style's own size.</div>
+        </div>
+        <div class="field">
+          <label for="s-hook-size">Hook size</label>
+          <input id="s-hook-size" type="number" name="hook_font_size" min="42" max="112" value="{{ settings.hook_font_size or 70 }}">
+          <div class="field-hint">70 is the style's own size.</div>
+        </div>
+        <div class="field">
+          <label for="s-mark">Watermark</label>
+          <input id="s-mark" type="text" name="watermark_text" maxlength="60" value="{{ settings.watermark_text }}" placeholder="@yourshop">
+        </div>
+      </div>
+    </section>
+
+    {# --------------------------------------------------- finding clips #}
+    <section class="card section" id="finding">
+      <h2>Finding clips</h2>
+      <div class="field-row">
+        <div class="field">
+          <label for="s-bar">Minimum score (0–100)</label>
+          <input id="s-bar" type="number" name="quality_bar" min="0" max="100" value="{{ settings.quality_bar }}">
+          <div class="field-hint">Moments below this aren't suggested. 55 is a good start.</div>
+        </div>
+        <div class="field">
+          <label for="s-max">Most clips to suggest</label>
+          <input id="s-max" type="number" name="max_candidates" min="1" max="200" value="{{ settings.max_candidates }}">
+        </div>
+        <div class="field">
+          <label for="s-target">Clips to aim for per project</label>
+          <input id="s-target" type="number" name="clip_target_count" min="1" max="40" value="{{ settings.clip_target_count }}">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="s-min">Shortest clip (seconds)</label>
+          <input id="s-min" type="number" name="clip_min_seconds" min="5" max="600" value="{{ settings.clip_min_seconds }}"></div>
+        <div class="field"><label for="s-len">Usual clip length</label>
+          <input id="s-len" type="number" name="clip_target_seconds" min="5" max="900" value="{{ settings.clip_target_seconds }}"></div>
+        <div class="field"><label for="s-maxlen">Longest clip</label>
+          <input id="s-maxlen" type="number" name="clip_max_seconds" min="8" max="900" value="{{ settings.clip_max_seconds }}"></div>
+      </div>
+      <p class="small muted" style="margin:4px 0 2px">What the app pays attention to (words are always used):</p>
+      <label class="check"><input type="checkbox" name="analysis_audio" {% if settings.analysis_audio %}checked{% endif %}>
+        <span><strong>Voice energy</strong>: excitement, shouting, the room reacting</span></label>
+      <label class="check"><input type="checkbox" name="analysis_visual" {% if settings.analysis_visual %}checked{% endif %}>
+        <span><strong>Movement on screen</strong>: products held up, close-ups</span></label>
+      <label class="check"><input type="checkbox" name="analysis_chat" {% if settings.analysis_chat %}checked{% endif %}>
+        <span><strong>Chat replay</strong>, when you import one: "mine!", "how much?", size requests</span></label>
+    </section>
+
+    {# ---------------------------------------------------- local AI #}
+    <section class="card section" id="ai">
+      <h2>Local AI (optional)</h2>
+      <p class="small muted" style="margin-top:0">Runs Ollama on this computer to polish titles and rank the best clips. Nothing leaves your machine. It uses about 5 GB of memory while it works.</p>
+      <label class="check"><input type="checkbox" name="ollama_enabled" {% if settings.ollama_enabled %}checked{% endif %}>
+        <span><strong>Use the local AI</strong> when Ollama is running
+          {% if ollama.available %}<span class="pill pill-ok">running</span>{% else %}<span class="pill">not running</span>{% endif %}</span></label>
+      <label class="check"><input type="checkbox" name="llm_copy_enabled" {% if settings.llm_copy_enabled %}checked{% endif %}>
+        <span><strong>Polish titles and captions</strong> of the top clips</span></label>
+      <label class="check"><input type="checkbox" name="llm_rerank" {% if settings.llm_rerank %}checked{% endif %}>
+        <span><strong>Rank the top 8</strong> side by side (adds up to 6 points)</span></label>
+      <div class="field" style="margin-top:14px">
+        <label for="s-ollama">Model</label>
+        <input id="s-ollama" type="text" name="ollama_model" value="{{ settings.ollama_model }}" placeholder="llama3.2" list="ollama-models">
+        <datalist id="ollama-models">{% for m in (ollama.get('models') or []) %}<option value="{{ m }}">{% endfor %}</datalist>
+        {% if ollama.get('models') %}<div class="field-hint">Installed: {{ ollama.models | join(', ') }}</div>{% endif %}
+      </div>
+    </section>
+
+    {# --------------------------------------------- speech + render #}
+    <section class="card section" id="rendering">
+      <h2>Speech and rendering</h2>
+      <div class="field-row">
+        <div class="field"><label for="s-lang">Usual language</label>
+          <select id="s-lang" name="default_language">{% for l in languages %}<option value="{{ l }}" {% if settings.default_language == l %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="s-whisper">Speech-to-text accuracy</label>
+          <select id="s-whisper" name="whisper_model">
+            {% for m in whisper_models %}<option value="{{ m }}" {% if settings.whisper_model == m %}selected{% endif %}>{{ {'tiny': 'tiny (fastest)', 'base': 'base', 'small': 'small (recommended)', 'medium': 'medium (slower)', 'large-v3': 'large (slowest, best)'}.get(m, m) }}</option>{% endfor %}
+          </select></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="s-size">Video size</label>
+          <select id="s-size" name="export_mode">
+            <option value="standard" {% if settings.export_mode == 'standard' %}selected{% endif %}>Full HD 1080×1920 (for posting)</option>
+            <option value="preview" {% if settings.export_mode == 'preview' %}selected{% endif %}>Quick preview 540×960</option>
+          </select></div>
+        <div class="field"><label for="s-layout">Framing</label>
+          <select id="s-layout" name="default_layout">{% for l in layouts %}<option value="{{ l }}" {% if settings.default_layout == l %}selected{% endif %}>{{ {'crop': 'Crop to 9:16', 'blur_pad': 'Whole frame on blurred background', 'split': 'Seller on top, product below', 'vertical': 'Already vertical'}.get(l, l) }}</option>{% endfor %}</select></div>
+      </div>
+      <details>
+        <summary class="small muted" style="cursor:pointer">Advanced encoding</summary>
+        <div class="field-row" style="margin-top:12px">
+          <div class="field"><label for="s-preset">Encoder speed</label>
+            <select id="s-preset" name="video_preset">{% for p in ['ultrafast','superfast','veryfast','faster','fast','medium'] %}<option value="{{ p }}" {% if settings.video_preset == p %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="s-crf">Quality (CRF, lower is sharper)</label>
+            <input id="s-crf" type="number" name="video_crf" min="14" max="34" value="{{ settings.video_crf }}"></div>
+        </div>
+        <label class="check" style="border:0"><input type="checkbox" name="whisper_word_timestamps" {% if settings.whisper_word_timestamps %}checked{% endif %}>
+          <span>Word-level timing in transcripts (needed for word-by-word captions)</span></label>
+      </details>
+    </section>
+
+    <div class="actionbar" style="margin:0 0 0; border-radius:var(--radius); border:1px solid var(--line-soft)">
+      <span class="summary">Changes apply to clips rendered from now on.</span>
+      <button class="btn btn-primary" type="submit">Save settings</button>
+    </div>
+  </form>
+
+  {# ================================================================ side #}
+  <aside>
+    <section class="card section" id="system">
+      <h2>System check</h2>
+      <dl class="kv" style="grid-template-columns: 120px minmax(0,1fr)">
+        <dt>FFmpeg</dt>
+        <dd>{% if ffmpeg.available %}<span class="pill pill-ok">Ready</span>{% else %}<span class="pill pill-err">Missing</span>{% endif %}</dd>
+        <dt>Speech-to-text</dt>
+        <dd>{% if whisper.available %}<span class="pill pill-ok">Ready</span>{% else %}<span class="pill pill-warn">Not installed</span>{% endif %}</dd>
+        <dt>Speech model</dt>
+        <dd>{% if speech_model_ready %}<span class="pill pill-ok">On this computer</span>{% else %}<span class="pill">Downloads on first use</span>{% endif %}</dd>
+        <dt>Local AI</dt>
+        <dd>{% if ollama.available %}<span class="pill pill-ok">Running</span>{% else %}<span class="pill">Off</span>{% endif %}</dd>
+        <dt>Version</dt><dd>{{ app_version }}</dd>
+      </dl>
+      {% if not ffmpeg.available %}
+      <div class="note note-err" style="margin-top:14px">
+        <strong>FFmpeg is required</strong> to check and render videos. In PowerShell run
+        <code>winget install Gyan.FFmpeg</code>, then restart the app.
+      </div>
+      {% elif not whisper.available %}
+      <div class="note note-warn" style="margin-top:14px">
+        Without speech-to-text, paste the transcript or import an .srt on the project page.
+        To install it: <code>pip install faster-whisper</code>.
+      </div>
+      {% endif %}
+    </section>
+
+    <details class="disclosure section">
+      <summary>Where your files are</summary>
+      <div class="disclosure-body">
+        <p class="small muted" style="margin-top:0">Everything stays on this computer. The app only answers on 127.0.0.1.</p>
+        <dl class="kv" style="grid-template-columns: 1fr">
+          <dt>Data folder</dt><dd class="small">{{ data_dir }}</dd>
+          <dt>Database</dt><dd class="small">{{ database_file }}</dd>
+        </dl>
+      </div>
+    </details>
+
+    <details class="disclosure section">
+      <summary>How a moment is scored</summary>
+      <div class="disclosure-body small muted">
+        The words (prices, deals, countdowns, "mine"), the seller's voice energy, movement on screen,
+        the chat replay and your product list are combined into a 0–100 score. Clips you keep or reject
+        teach it what you like. The local AI, when on, only reorders the top few.
+      </div>
+    </details>
+
+    <form method="post" action="/settings/reset" data-confirm="Put every setting back to its default? Your projects aren't touched.">
+      <button class="btn btn-ghost btn-sm">Reset settings to defaults</button>
+    </form>
+  </aside>
+</div>
 {% endblock %}

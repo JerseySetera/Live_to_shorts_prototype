@@ -187,6 +187,21 @@ def available() -> dict:
     return config.whisper_available()
 
 
+# Approximate download size of each faster-whisper model (first use only).
+MODEL_SIZES_MB = {"tiny": 75, "base": 145, "small": 465, "medium": 1500, "large-v3": 3100}
+
+
+def model_is_downloaded(model_size: str | None = None) -> bool:
+    """True when the speech model is already on this computer.
+
+    The first transcription downloads it from Hugging Face; the UI uses this
+    to explain a long first "getting ready" phase.
+    """
+    size = model_size or config.load_settings().get("whisper_model") or "small"
+    folder = config.DATA_DIR / "whisper_models" / f"models--Systran--faster-whisper-{size}"
+    return any(folder.glob("snapshots/*/model.bin"))
+
+
 def language_code(language: str) -> str | None:
     return WHISPER_LANGUAGES.get(language, None)
 

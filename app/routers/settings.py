@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 
 from app import config
 from app.deps import redirect_with, render
-from app.services import ass_service
+from app.services import ass_service, transcription_service
 
 router = APIRouter()
 
@@ -58,6 +58,7 @@ def settings_page(request: Request):
             "clip_min": config.CLIP_MIN_DURATION,
             "clip_max": config.CLIP_MAX_DURATION,
             "caption_presets": ass_service.preset_choices(),
+            "speech_model_ready": transcription_service.model_is_downloaded(),
             "current_preset": ass_service.resolve_preset(config.load_settings().get("caption_style")),
             "pause_modes": [
                 ("off", "Off - keep every pause"),

@@ -1,150 +1,63 @@
 {% extends "base.html" %}
-{% block content %}
 
-<div class="toolbar">
-  <form class="toolbar" style="margin:0; flex:1"
-        method="get" action="/projects"
-        hx-get="/projects" hx-target="#projects-panel" hx-select="#projects-panel"
-        hx-trigger="submit, input delay:450ms from:[name='q'], change delay:200ms from:[name='status']">
-    <input class="filter-input" type="search" name="q" value="{{ current_q }}"
-           placeholder="Search projects, products…" data-autosubmit>
-    <select name="status" data-autosubmit style="max-width:230px">
-      <option value="">All statuses</option>
-      {% for s in statuses %}
-      <option value="{{ s }}" {% if current_status == s %}selected{% endif %}>{{ s.replace('_',' ') }}</option>
-      {% endfor %}
-    </select>
-    <button class="btn" type="submit">Filter</button>
-    {% if current_q or current_status %}
-    <a class="btn btn-ghost" href="/projects">Clear</a>
-    {% endif %}
-  </form>
-  <div class="spacer"></div>
-  <a class="btn btn-primary" href="/projects/new">+ New project</a>
+{% block page_head %}
+<a class="back-link" href="/">← Projects</a>
+<div class="page-head">
+  <div>
+    <h1>All projects</h1>
+    <div class="sub">Search every project, including archived and delivered ones.</div>
+  </div>
 </div>
+{% endblock %}
 
-<div class="grid grid-3">
-  <div class="span-2" id="projects-panel">
-    <div class="card">
-      <div class="card-head">
-        <h2>Projects <span class="faint small">({{ projects|length }})</span></h2>
-      </div>
-      {% if projects %}
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Project</th><th>Client</th><th>Status</th>
-              <th class="num">Language</th><th class="num">Price</th><th class="num">Updated</th><th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for p in projects %}
-            <tr>
-              <td>
-                <a class="strong" href="/projects/{{ p.id }}">{{ p.project_name }}</a>
-                {% if p.is_demo %}<span class="pill badge-demo">demo</span>{% endif %}
-                <div class="tiny faint truncate">{{ p.product_category }} · {{ p.product_details[:70] if p.product_details else 'no description' }}</div>
-              </td>
-              <td class="muted">{{ p.client.name if p.client else '—' }}</td>
-              <td><span class="pill {{ p.status | status_class }}">{{ p.status.replace('_',' ') }}</span></td>
-              <td class="num muted">{{ p.language }}</td>
-              <td class="num mono">{{ p.package_price | fmt_money }}</td>
-              <td class="num tiny faint">{{ p.updated_at | fmt_date }}</td>
-              <td class="num">
-                <div style="display:flex; gap:6px; justify-content:flex-end">
-                  <a class="btn btn-sm" href="/projects/{{ p.id }}/clips">Clips</a>
-                  <a class="btn btn-sm" href="/projects/{{ p.id }}">Open</a>
-                </div>
-              </td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% else %}
-      <div class="empty">
-        <strong>{{ 'No projects match this filter' if (current_q or current_status) else 'No projects yet' }}</strong>
-        {% if current_q or current_status %}
-        Try a different search or clear the filter.
-        {% else %}
-        Create your first project to get started.
-        {% endif %}
-      </div>
-      {% endif %}
+{% block content %}
+<form class="toolbar" method="get" action="/projects"
+      hx-get="/projects" hx-target="#projects-panel" hx-select="#projects-panel"
+      hx-trigger="submit, input delay:450ms from:[name='q'], change delay:200ms from:[name='status']">
+  <input class="filter-input" type="search" name="q" value="{{ current_q }}"
+         placeholder="Search by name or product" aria-label="Search projects">
+  <select name="status" style="max-width:220px" aria-label="Filter by stage">
+    <option value="">Any stage</option>
+    {% for s in statuses %}
+    <option value="{{ s }}" {% if current_status == s %}selected{% endif %}>{{ s | project_label }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn" type="submit">Search</button>
+  {% if current_q or current_status %}<a class="btn btn-ghost" href="/projects">Clear</a>{% endif %}
+</form>
+
+<div id="projects-panel">
+  {% if projects %}
+  <div class="card" style="padding:6px 16px">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Project</th><th>Client</th><th>Stage</th><th class="num">Updated</th><th></th></tr>
+        </thead>
+        <tbody>
+          {% for p in projects %}
+          <tr>
+            <td>
+              <a class="strong" href="/projects/{{ p.id }}">{{ p.project_name }}</a>
+              {% if p.is_demo %}<span class="pill badge-demo">Demo</span>{% endif %}
+              <div class="tiny faint truncate">{{ p.platform }} · {{ p.language }}{% if p.product_details %} · {{ p.product_details[:60] }}{% endif %}</div>
+            </td>
+            <td class="muted">{{ p.client.name if p.client else '—' }}</td>
+            <td><span class="pill {{ p.status | status_class }}">{{ p.status | project_label }}</span></td>
+            <td class="num small faint">{{ p.updated_at | fmt_date }}</td>
+            <td class="num"><a class="btn btn-sm" href="/projects/{{ p.id }}">Open</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
   </div>
-
-  <div>
-    <form class="card" method="post" action="/projects" id="new-project">
-      <div class="card-head">
-        <h2>{% if focus_new %}New project{% else %}New project{% endif %}</h2>
-      </div>
-
-      <div class="field">
-        <label>Project name <span class="req">*</span></label>
-        <input type="text" name="project_name" required maxlength="255"
-               placeholder="e.g. SNOWTEE Feb Livestream Highlights">
-      </div>
-
-      <div class="field">
-        <label>Client</label>
-        <select name="client_id">
-          <option value="">— none —</option>
-          {% for c in clients %}
-          <option value="{{ c.id }}">{{ c.name }}</option>
-          {% endfor %}
-        </select>
-        <div class="field-hint">…or create one:</div>
-        <div class="field-row" style="margin-top:6px">
-          <input type="text" name="new_client_name" placeholder="New client name">
-          <input type="text" name="new_client_contact" placeholder="Contact (optional)">
-        </div>
-      </div>
-
-      <div class="field">
-        <label>Product category</label>
-        <select name="product_category">
-          {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
-        </select>
-      </div>
-
-      <div class="field">
-        <label>Product description</label>
-        <textarea name="product_details" rows="3" placeholder="What is the product, key specs, price mentioned on stream…"></textarea>
-      </div>
-
-      <div class="field-row">
-        <div class="field">
-          <label>Language</label>
-          <select name="language">
-            {% for l in languages %}<option value="{{ l }}">{{ l }}</option>{% endfor %}
-          </select>
-        </div>
-        <div class="field">
-          <label>Package price (PHP)</label>
-          <input type="number" name="package_price" step="0.01" min="0" value="{{ default_price }}">
-        </div>
-      </div>
-
-      <div class="field">
-        <label>Delivery deadline</label>
-        <input type="date" name="deadline">
-      </div>
-
-      <label class="check">
-        <input type="checkbox" name="source_permission" required>
-        <span>I confirm the seller <strong>owns or licensed</strong> this footage and allows us to cut it into shorts.</span>
-      </label>
-      <label class="check">
-        <input type="checkbox" name="music_rights_confirmed" required>
-        <span>I confirm the <strong>music and content rights</strong> in the recording are cleared for reuse.</span>
-      </label>
-
-      <button class="btn btn-primary btn-block btn-lg" type="submit">Create project</button>
-      <div class="field-hint" style="margin-top:8px">A project starts in <strong>DRAFT</strong> and moves to <strong>WAITING UPLOAD</strong> once confirmed.</div>
-    </form>
+  {% else %}
+  <div class="empty">
+    <strong>{{ 'Nothing matches that search' if (current_q or current_status) else 'No projects yet' }}</strong>
+    {% if current_q or current_status %}Try another word, or <a href="/projects">clear the search</a>.{% else %}
+    <a class="btn btn-primary" href="/projects/new">Start a project</a>{% endif %}
   </div>
+  {% endif %}
 </div>
-
 {% endblock %}

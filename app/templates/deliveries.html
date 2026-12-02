@@ -1,57 +1,59 @@
 {% extends "base.html" %}
-{% block content %}
 
-<div class="grid grid-3 section">
-  <div class="stat ok">
-    <div class="stat-label">Packages built</div>
-    <div class="stat-value">{{ total_deliveries }}</div>
-    <div class="stat-note">ZIP files in data/exports</div>
-  </div>
-  <div class="stat accent">
-    <div class="stat-label">Ready to deliver</div>
-    <div class="stat-value">{{ rows | selectattr('can_deliver') | list | length }}</div>
-    <div class="stat-note">at least {{ min_delivery }} approved clip each</div>
-  </div>
-  <div class="stat">
-    <div class="stat-label">In production</div>
-    <div class="stat-value">{{ progress_rows | length }}</div>
-    <div class="stat-note">projects not finished yet</div>
+{% block page_head %}
+<div class="page-head">
+  <div>
+    <h1>Deliveries</h1>
+    <div class="sub">Ready-to-post ZIPs for your clients. Each one has the videos, caption files and a posting plan.</div>
   </div>
 </div>
+{% endblock %}
 
-<div class="card section">
-  <div class="card-head">
-    <h2>Deliveries</h2>
-    <a class="btn btn-sm" href="/projects">All projects</a>
-  </div>
+{% block content %}
+{% set ready = rows | selectattr('can_deliver') | list %}
+{% if ready %}
+<h2 class="section-title">Ready to package</h2>
+<div class="card section" style="padding:6px 16px">
+  <table>
+    <tbody>
+      {% for r in ready %}
+      <tr>
+        <td><a class="strong" href="/projects/{{ r.project.id }}">{{ r.project.project_name }}</a>
+          <div class="small faint">{{ r.project.client.name if r.project.client else 'No client' }}</div></td>
+        <td class="muted">{{ r.approved }} approved clip{{ '' if r.approved == 1 else 's' }}</td>
+        <td class="num">
+          <form method="post" action="/projects/{{ r.project.id }}/deliver" style="margin:0">
+            <button class="btn btn-sm btn-primary">Build ZIP</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 
-  {% if deliveries %}
+{% if deliveries %}
+<div class="card" style="padding:6px 16px">
   <div class="table-wrap">
     <table>
-      <thead>
-        <tr>
-          <th>Project</th><th>ZIP package</th><th class="num">Clips</th>
-          <th class="num">Size</th><th class="num">Created</th><th></th>
-        </tr>
-      </thead>
+      <thead><tr><th>Project</th><th>Clips</th><th>Size</th><th>Built</th><th></th></tr></thead>
       <tbody>
         {% for d in deliveries %}
         <tr>
           <td>
-            <a class="strong" href="/projects/{{ d.project_id }}">{{ d.project.project_name if d.project else '—' }}</a>
-            {% if d.project and d.project.is_demo %}<span class="pill badge-demo">demo</span>{% endif %}
-            {% if d.notes %}<div class="tiny faint">{{ d.notes }}</div>{% endif %}
+            {% if d.project %}<a class="strong" href="/projects/{{ d.project_id }}">{{ d.project.project_name }}</a>{% else %}<span class="faint">Deleted project</span>{% endif %}
+            <div class="tiny faint" title="{{ d.zip_path }}">{{ d.zip_path.split('\\')[-1].split('/')[-1] }}</div>
           </td>
-          <td class="mono tiny">{{ d.zip_path.split('\\')[-1].split('/')[-1] }}</td>
-          <td class="num">{{ d.clip_count }}</td>
-          <td class="num mono">{{ d.zip_size | fmt_bytes }}</td>
-          <td class="num tiny faint">{{ d.created_at | fmt_date(true) }}</td>
+          <td>{{ d.clip_count }}</td>
+          <td class="muted">{{ d.zip_size | fmt_bytes }}</td>
+          <td class="muted">{{ d.created_at | fmt_date(true) }}</td>
           <td class="num">
-            <div style="display:flex; gap:6px; justify-content:flex-end">
+            <div class="clip-actions" style="justify-content:flex-end">
               <a class="btn btn-sm btn-primary" href="/deliveries/{{ d.id }}/download">Download</a>
               <form method="post" action="/deliveries/{{ d.id }}/delete"
-                    data-confirm="Delete this ZIP file? The approved clips stay in the project.">
-                <button class="btn btn-sm btn-danger">Delete</button>
+                    data-confirm="Delete this ZIP? The clips themselves are kept and you can build it again.">
+                <button class="btn btn-sm btn-ghost">Delete</button>
               </form>
             </div>
           </td>
@@ -60,74 +62,16 @@
       </tbody>
     </table>
   </div>
-  {% else %}
-  <div class="empty">
-    <strong>No deliveries yet</strong>
-    A package is created once at least {{ min_delivery }} clip is approved. It contains every approved clip,
-    a CSV of titles/hooks/captions/CTAs/hashtags, a posting plan and captions (ASS + SRT) per clip.
-  </div>
-  {% endif %}
 </div>
-
-<div class="grid grid-2 section">
-  <div class="card">
-    <div class="card-head"><h2>Ready to package</h2></div>
-    {% set ready_rows = rows | selectattr('can_deliver') | list %}
-    {% if ready_rows %}
-      {% for row in ready_rows %}
-      <div class="clip-card" style="margin-bottom:10px">
-        <h4>{{ row.project.project_name }}</h4>
-        <div class="clip-meta">
-          <span class="pill pill-ok">{{ row.approved }} approved</span>
-          <span class="pill">{{ row.project.language }}</span>
-          <span class="mono tiny">{{ row.project.package_price | fmt_money }}</span>
-        </div>
-        <form method="post" action="/projects/{{ row.project.id }}/deliver">
-          <div class="field">
-            <label>Delivery note (optional)</label>
-            <input type="text" name="notes" placeholder="e.g. sent to client Drive folder">
-          </div>
-          <button class="btn btn-primary">📦 Build delivery ZIP</button>
-        </form>
-      </div>
-      {% endfor %}
-    {% else %}
-      <div class="empty"><strong>Nothing ready yet</strong>Render a clip and approve at least {{ min_delivery }} first.</div>
-    {% endif %}
-  </div>
-
-  <div class="card">
-    <div class="card-head"><h2>In production</h2></div>
-    {% if progress_rows %}
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Project</th><th>Status</th><th class="num">Selected</th><th class="num">Approved</th><th></th></tr></thead>
-        <tbody>
-          {% for row in progress_rows %}
-          <tr>
-            <td><a href="/projects/{{ row.project.id }}">{{ row.project.project_name }}</a>
-              {% if row.project.is_demo %}<span class="pill badge-demo">demo</span>{% endif %}</td>
-            <td><span class="pill {{ row.project.status | status_class }}">{{ row.project.status.replace('_',' ') }}</span></td>
-            <td class="num">{{ row.selected }}</td>
-            <td class="num">{{ row.approved }}</td>
-            <td class="num"><a class="btn btn-sm" href="/projects/{{ row.project.id }}/clips">Open</a></td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <div class="empty"><strong>No active projects</strong>Create a project and upload a recording to get started.</div>
-    {% endif %}
-  </div>
+<p class="small faint" style="margin-top:12px">
+  Inside each ZIP: <code>videos/</code> (approved 9:16 MP4s), <code>captions/</code> (.srt and .ass per clip),
+  <code>clip_titles.csv</code>, <code>posting_plan.csv</code> and a README. Nothing is posted automatically.
+</p>
+{% elif not ready %}
+<div class="empty" style="padding:56px 20px">
+  <strong>No deliveries yet</strong>
+  Approve at least one clip in a project, then build its ZIP here or from the project page.
+  <div><a class="btn" href="/">Go to projects</a></div>
 </div>
-
-<div class="note">
-  <strong>Delivery contents:</strong> <span class="mono">videos/</span> (every approved vertical MP4, H.264 + AAC, 9:16),
-  <span class="mono">captions/</span> (ASS + SRT per clip), <span class="mono">clip_titles.csv</span>
-  (title, hook, caption, CTA, category, product, price, offer, hashtags, score, timing),
-  <span class="mono">posting_plan.csv</span> (suggested posting order) and <span class="mono">README.txt</span>.
-  Packaging happens locally in <span class="mono">data/exports/</span>. No automatic publishing.
-</div>
-
+{% endif %}
 {% endblock %}

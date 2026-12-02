@@ -9,115 +9,50 @@
   {% block head %}{% endblock %}
 </head>
 <body>
-<div class="app-shell">
-
-  <!-- ------------------------------------------------------------ sidebar -->
-  <aside class="sidebar" id="sidebar">
-    <div class="brand">
-      <div class="brand-mark">▶</div>
-      <div>
-        <div class="brand-name">LIVE<span>to</span>Shorts</div>
-        <div class="brand-sub">live-selling clip studio</div>
-      </div>
-    </div>
-
-    <nav class="nav">
-      <a class="nav-link {{ 'active' if nav == '/' }}" href="/">
-        <span class="nav-ico">▦</span> Dashboard
-      </a>
-      <a class="nav-link {{ 'active' if nav.startswith('/projects') }}" href="/projects">
-        <span class="nav-ico">▤</span> Projects
-      </a>
-      {% set _seg = nav.strip('/').split('/') %}
-      {% set in_project = _seg[0] == 'projects' and _seg | length > 1 and _seg[1].isdigit() %}
-      {% set pid = _seg[1] if in_project else '' %}
-      {% set pid_i = pid | int if in_project else -1 %}
-      <a class="nav-link {{ 'active' if nav.startswith('/clips') or nav.endswith('/clips') }}"
-         href="{{ '/projects/' ~ pid ~ '/clips' if in_project else '/clips' }}">
-        <span class="nav-ico">✂</span> Clip Editor
-      </a>
-      <a class="nav-link {{ 'active' if nav.startswith('/deliveries') }}" href="/deliveries">
-        <span class="nav-ico">↓</span> Deliveries
-      </a>
-      <a class="nav-link {{ 'active' if nav.startswith('/analytics') }}" href="/analytics">
-        <span class="nav-ico">◔</span> Analytics
-      </a>
-      <a class="nav-link {{ 'active' if nav.startswith('/settings') }}" href="/settings">
-        <span class="nav-ico">⚙</span> Settings
-      </a>
-    </nav>
-
-    {# ------------------------------------------- in-project quick links -- #}
-    {% if in_project %}
-    <div class="nav-group">
-      <div class="nav-label">This project</div>
-      <a class="nav-sub {{ 'active' if nav == '/projects/' ~ pid }}" href="/projects/{{ pid }}">Overview</a>
-      <a class="nav-sub {{ 'active' if nav.startswith('/projects/' ~ pid ~ '/upload') }}"
-         href="/projects/{{ pid }}/upload">Upload recording</a>
-      <a class="nav-sub {{ 'active' if nav.startswith('/projects/' ~ pid ~ '/clips') }}"
-         href="/projects/{{ pid }}/clips">Clip editor</a>
-      <a class="nav-sub" href="/projects/{{ pid }}#project-jobs">Jobs &amp; progress</a>
-    </div>
-    {% endif %}
-
-    {# --------------------------------------------- recent projects jump -- #}
-    {# /projects is already the project switcher with its own filter, so the
-       duplicate jump list is only shown everywhere else. #}
-    {% set jumps = sidebar_projects | rejectattr('id', 'equalto', pid_i) | list if nav != '/projects' else [] %}
-    {% if jumps %}
-    <div class="nav-group">
-      <div class="nav-label">Jump back</div>
-      {% for sp in jumps %}
-      <a class="nav-sub" href="/projects/{{ sp.id }}" title="{{ sp.name }}">{{ sp.name }}</a>
-      {% endfor %}
-    </div>
-    {% endif %}
-
-    <div class="sidebar-foot">
-      <div class="sys-chip {{ 'ok' if ffmpeg.available else 'bad' }}" title="{{ ffmpeg.message }}">
-        <span class="dot"></span> FFmpeg {{ 'OK' if ffmpeg.available else 'missing' }}
-      </div>
-      <div class="sys-chip {{ 'ok' if whisper.available else 'warn' }}" title="{{ whisper.message }}">
-        <span class="dot"></span> Whisper {{ 'ready' if whisper.available else 'manual' }}
-      </div>
-      <div class="sys-chip {{ 'ok' if ollama.available else 'warn' }}" title="{{ ollama.message }}">
-        <span class="dot"></span> Ollama {{ 'ready' if ollama.available else 'off' }}
-      </div>
-      <div class="version">v{{ app_version }} · localhost only</div>
-    </div>
-  </aside>
-
-  <!-- ------------------------------------------------------------- main -->
-  <div class="main">
-    <header class="topbar">
-      <button class="icon-btn" id="menu-toggle" aria-label="Toggle navigation">☰</button>
-      <h1 class="page-title">{{ page_title or 'Dashboard' }}</h1>
-      <div class="topbar-actions">
-        {% if settings.export_mode == 'preview' %}
-        <span class="pill pill-warn" title="Renders are created at {{ settings.export_mode }} resolution">preview renders</span>
-        {% endif %}
-        <a class="btn btn-primary" href="/projects/new">+ New project</a>
-      </div>
-    </header>
-
-    {% if msg %}
-    <div class="flash flash-ok" role="status">
-      <span>{{ msg }}</span>
-      <button class="flash-close" onclick="this.parentElement.remove()">×</button>
-    </div>
-    {% endif %}
-    {% if err %}
-    <div class="flash flash-err" role="alert">
-      <span>{{ err }}</span>
-      <button class="flash-close" onclick="this.parentElement.remove()">×</button>
-    </div>
-    {% endif %}
-
-    <main class="content">
-      {% block content %}{% endblock %}
-    </main>
+{% set in_projects = nav == '/' or nav.startswith('/projects') or nav.startswith('/clips') %}
+<header class="topnav">
+  <a class="brand" href="/" aria-label="{{ app_name }} home">
+    <span class="brand-mark" aria-hidden="true">▶</span>
+    <span class="brand-name">{{ app_name }}</span>
+  </a>
+  <nav class="nav" id="sidebar" aria-label="Main">
+    <a class="nav-link {{ 'active' if in_projects }}" href="/">Projects</a>
+    <a class="nav-link {{ 'active' if nav.startswith('/deliveries') }}" href="/deliveries">Deliveries</a>
+    <a class="nav-link {{ 'active' if nav.startswith('/analytics') }}" href="/analytics">Insights</a>
+    <a class="nav-link {{ 'active' if nav.startswith('/settings') }}" href="/settings">Settings</a>
+  </nav>
+  <div class="topnav-actions">
+    <a class="btn btn-primary" href="/projects/new" aria-label="New project">+ <span class="btn-label">New project</span></a>
+    <button class="icon-btn" id="menu-toggle" aria-label="Open menu" aria-controls="sidebar">☰</button>
   </div>
+</header>
+
+{% if not ffmpeg.available %}
+<div class="sys-alert" role="alert">
+  FFmpeg isn't installed, so videos can't be checked or rendered.
+  <a href="/settings#system">How to fix it</a>
 </div>
+{% endif %}
+
+{% if msg %}
+<div class="flash flash-ok" role="status">
+  <span>{{ msg }}</span>
+  <button class="flash-close" onclick="this.parentElement.remove()" aria-label="Dismiss">×</button>
+</div>
+{% endif %}
+{% if err %}
+<div class="flash flash-err" role="alert">
+  <span>{{ err }}</span>
+  <button class="flash-close" onclick="this.parentElement.remove()" aria-label="Dismiss">×</button>
+</div>
+{% endif %}
+
+<main class="content {% block content_class %}{% endblock %}">
+  {% block page_head %}
+  <div class="page-head"><h1>{{ page_title or 'Projects' }}</h1></div>
+  {% endblock %}
+  {% block content %}{% endblock %}
+</main>
 
 <script src="/static/js/app.js?v={{ static_version }}"></script>
 {% block scripts %}{% endblock %}

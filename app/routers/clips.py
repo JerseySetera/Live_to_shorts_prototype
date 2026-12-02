@@ -34,38 +34,12 @@ LAYOUTS = tuple(config.CLIP_LAYOUTS)
 
 
 @router.get("/clips")
-def clip_queue(request: Request, db: Session = Depends(get_db)):
-    """'Clip Editor' navigation: pick the project you want to work on."""
-    rows = (
-        db.query(Project)
-        .filter(
-            Project.status.notin_([ProjectStatus.ARCHIVED]),
-            Project.source_video_path != "",
-        )
-        .order_by(Project.updated_at.desc())
-        .all()
-    )
-    items = []
-    for project in rows:
-        clips = list(project.clips)
-        selected = sum(1 for c in clips if c.status in status_service.SELECTED_STATUSES)
-        approved = sum(1 for c in clips if c.status == ClipStatus.APPROVED)
-        rendered = sum(1 for c in clips if c.status == ClipStatus.RENDERED)
-        items.append(
-            {
-                "project": project,
-                "candidates": sum(1 for c in clips if c.status == ClipStatus.CANDIDATE),
-                "selected": selected,
-                "rendered": rendered,
-                "approved": approved,
-                "has_transcript": bool(project.transcripts),
-            }
-        )
-    return render(
-        request,
-        "clip_queue.html",
-        {"page_title": "Clip Editor", "items": items},
-    )
+def clip_queue(request: Request):
+    """Old 'Clip Editor' picker. Home now lists every project with its next
+    step, so this link just goes there."""
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse("/", status_code=303)
 
 
 @router.get("/projects/{project_id}/clips")
@@ -93,7 +67,7 @@ def clip_review(request: Request, project_id: int, db: Session = Depends(get_db)
         request,
         "clip_review.html",
         {
-            "page_title": f"Clips - {project.project_name}",
+            "page_title": f"Review - {project.project_name}",
             "project": project,
             "clips": clips,
             "candidates": candidates,

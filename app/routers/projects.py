@@ -25,7 +25,7 @@ from app.models import (
     Transcript,
 )
 from app.schemas import ProjectIn, StatusChange, allowed_next_statuses
-from app.services import analysis_service, chat_service, file_service, status_service
+from app.services import analysis_service, chat_service, file_service, journey_service, status_service
 
 router = APIRouter()
 
@@ -170,18 +170,14 @@ def new_project_page(request: Request, db: Session = Depends(get_db)):
     clients = db.query(Client).order_by(Client.name.asc()).all()
     return render(
         request,
-        "projects.html",
+        "new_project.html",
         {
             "page_title": "New project",
-            "projects": [],
             "clients": clients,
-            "statuses": config_status_list(),
-            "current_q": "",
-            "current_status": "",
             "categories": config.PRODUCT_CATEGORIES,
             "languages": config.LANGUAGES,
+            "platforms": config.PLATFORMS,
             "default_price": config.DEFAULT_PACKAGE_PRICE,
-            "focus_new": True,
         },
     )
 
@@ -229,6 +225,7 @@ def project_detail(request: Request, project_id: int, db: Session = Depends(get_
             "next_statuses": status_service.next_statuses(project.status),
             "clips": sorted(project.clips, key=lambda c: (c.sort_order, c.start_time)),
             "ffmpeg": config.ffmpeg_info(),
+            "journey": journey_service.build(db, project),
         },
     )
 
@@ -241,7 +238,7 @@ async def create_project(request: Request, db: Session = Depends(get_db)):
     form = await request.form()
     data = _read_project_form(form)
     if not data["project_name"]:
-        return redirect_with("/projects", err="Project name is required.", anchor="new-project")
+        return redirect_with("/projects/new", err="Give the project a name.")
 
     client = _resolve_client(db, form)
     project = Project(
@@ -254,8 +251,8 @@ async def create_project(request: Request, db: Session = Depends(get_db)):
     db.refresh(project)
     status_service.sync_status(db, project)
     return redirect_with(
-        f"/projects/{project.id}",
-        msg=f"Project '{project.project_name}' created.",
+        f"/projects/{project.id}/upload",
+        msg=f"Project '{project.project_name}' created. Now add the livestream video.",
     )
 
 

@@ -444,6 +444,7 @@ def run_job(job_id: int) -> None:
         db.add(job)
         db.commit()
         logger.info("Job %s completed (%s)", job.id, job.job_type)
+        _chain_next(db, job)
         _sync_project_status(db, job.project_id)
     except JobCancelled:
         _record_cancel(db, job_id)
@@ -479,6 +480,16 @@ def run_job(job_id: int) -> None:
         import gc
 
         gc.collect()
+
+
+def _chain_next(db: Session, job: ProcessingJob) -> None:
+    """'Find clips' = transcribe, then analyse, without a second click."""
+    try:
+        payload = json.loads(job.payload_json or "{}")
+    except ValueError:
+        payload = {}
+    if job.job_type == JobType.TRANSCRIBE and payload.get("then_analyze"):
+        enqueue(db, job.project_id, JobType.ANALYZE, payload={"use_llm": True})
 
 
 def _record_cancel(db: Session, job_id: int) -> None:

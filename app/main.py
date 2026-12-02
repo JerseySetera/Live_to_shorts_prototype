@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import config
@@ -155,9 +155,23 @@ def create_app() -> FastAPI:
         logger.exception("Unhandled error on %s %s", request.method, request.url.path)
         if request.url.path.startswith("/api/"):
             return JSONResponse({"detail": str(exc)}, status_code=500)
-        return RedirectResponse(
-            url=f"{request.url.path}?{urlencode({'err': str(exc)[:200]})}",
-            status_code=303,
+        message = str(exc)[:200] or exc.__class__.__name__
+        if request.method != "GET":
+            # Back to the page the form was on (never to the failing URL).
+            back = request.headers.get("referer") or "/"
+            sep = "&" if "?" in back else "?"
+            return RedirectResponse(url=f"{back.split('#')[0]}{sep}{urlencode({'err': message})}", status_code=303)
+        # A GET that fails would redirect to itself forever: show a page instead.
+        import html as _html
+
+        return HTMLResponse(
+            "<!doctype html><meta charset='utf-8'><title>Something went wrong</title>"
+            "<body style='font-family:Segoe UI,system-ui,sans-serif;background:#17151c;color:#f3eff7;"
+            "padding:48px;max-width:640px'><h1 style='font-family:Bahnschrift,sans-serif'>This page "
+            "couldn't load</h1><p style='color:#b3abbf'>" + _html.escape(message) + "</p>"
+            "<p>The details are in the app's console window.</p>"
+            "<p><a style='color:#ffd23f' href='/'>Back to projects</a></p></body>",
+            status_code=500,
         )
 
     return app

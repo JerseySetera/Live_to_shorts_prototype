@@ -1,132 +1,94 @@
 {% extends "base.html" %}
-{% block content %}
-{% from "_trail.html" import crumbs %}
-{{ crumbs([('Dashboard', '/'), ('Projects', '/projects'), (project.project_name, '/projects/' ~ project.id), ('Upload recording', None)]) }}
 
-<div class="toolbar">
-  <a class="btn btn-ghost" href="/projects/{{ project.id }}">← Back to project</a>
-  <div class="spacer"></div>
-  <span class="pill {{ project.status | status_class }}">{{ project.status.replace('_',' ') }}</span>
-</div>
-
-<div class="grid grid-2">
-  <div class="card">
-    <div class="card-head">
-      <h2>Upload livestream recording</h2>
-      <span class="card-sub">max {{ '%g' | format(max_hours) }} hours</span>
-    </div>
-
-    <form id="upload-form" method="post" action="/projects/{{ project.id }}/upload" enctype="multipart/form-data">
-      <div class="dropzone" id="dropzone">
-        <div class="dz-title">Drop a video here or click to browse</div>
-        <div class="dz-sub">Supported: {{ allowed | join(', ') }} · validated with FFprobe before it is stored</div>
-        <input type="file" id="video-file" name="video_file"
-               accept="{{ allowed | join(',') }}" style="margin-top:16px" required>
-      </div>
-
-      <div class="upload-progress" id="upload-progress">
-        <div class="label">
-          <span data-state>Starting…</span>
-          <span data-pct>0%</span>
-        </div>
-        <div class="progress"><i style="width:0%"></i></div>
-      </div>
-
-      <div class="note" style="margin-top:14px">
-        <strong>Safe by design:</strong> the file is written to
-        <span class="mono">{{ upload_dir }}</span> with a unique name. An existing recording is
-        <strong>never overwritten</strong> — a replaced file is renamed to <span class="mono">…​.replaced_&lt;timestamp&gt;</span>.
-      </div>
-
-      <button class="btn btn-primary btn-lg btn-block" type="submit" style="margin-top:14px">
-        Upload &amp; validate
-      </button>
-      <div class="tiny faint" style="margin-top:8px">Free disk space for uploads: {{ disk_free }}</div>
-    </form>
-
-    <div class="card-head" style="margin-top:22px">
-      <h2>Or link a file on this computer</h2>
-      <span class="card-sub">recommended for big recordings</span>
-    </div>
-    <form method="post" action="/projects/{{ project.id }}/upload/link">
-      <p class="small muted" style="margin-top:0">
-        Nothing is uploaded or copied: the app reads the video where it already is, so a
-        multi-gigabyte livestream is ready in seconds and uses no extra disk space.
-        In File Explorer, <strong>Shift + right-click</strong> the video, choose <em>Copy as path</em>, and paste it here.
-        Keep the file in place until the project is delivered.
-      </p>
-      <input type="text" class="mono" name="local_path" required
-             placeholder="C:\Users\you\Videos\livestream.mp4" style="width:100%">
-      <button class="btn btn-lg btn-block" type="submit" style="margin-top:10px">Link &amp; validate</button>
-    </form>
+{% block page_head %}
+<a class="back-link" href="/projects/{{ project.id }}">← {{ project.project_name }}</a>
+<div class="page-head">
+  <div>
+    <h1>{{ 'Your video' if project.source_video_path else 'Add the video' }}</h1>
+    <div class="sub">The livestream recording, up to {{ '%g' | format(max_hours) }} hours. MP4, MOV, MKV and WebM all work.</div>
   </div>
+</div>
+{% endblock %}
 
-  <div class="card">
-    <div class="card-head">
-      <h2>Current recording</h2>
-      {% if info %}
-      <form method="post" action="/projects/{{ project.id }}/upload/reprobe">
-        <button class="btn btn-sm">Re-read metadata</button>
+{% block content %}
+{% if probe_error %}<div class="note note-err section">{{ probe_error }}</div>{% endif %}
+
+{% if project.source_video_path %}
+{# ------------------------------------------------------ video in place #}
+<div class="card section">
+  <div class="grid grid-2" style="align-items:start">
+    <video controls class="thumb" preload="metadata" src="{{ review_video_url(project) }}"
+           {% if thumb_exists %}poster="/media/thumbnails/project_{{ project.id }}.jpg"{% endif %}
+           style="aspect-ratio:{{ '9/16' if info and info.height > info.width else '16/9' }}; max-height:60vh; width:auto; max-width:100%"></video>
+    <div>
+      <h2 style="margin-bottom:12px">{{ project.source_video_path.split('\\')[-1].split('/')[-1] }}</h2>
+      <dl class="kv">
+        <dt>Length</dt><dd>{{ project.source_duration | fmt_duration }}
+          {% if project.source_duration > max_minutes * 60 %}<span class="pill pill-err">over the {{ '%g' | format(max_hours) }} h limit</span>{% endif %}</dd>
+        {% if info %}
+        <dt>Picture</dt><dd>{{ info.resolution }} · {{ 'portrait' if info.height > info.width else 'landscape' }} · {{ info.fps }} fps</dd>
+        <dt>File size</dt><dd>{{ info.size | fmt_bytes }}</dd>
+        {% endif %}
+        <dt>{{ 'Copied to' if 'uploads' in project.source_video_path else 'Read from' }}</dt>
+        <dd class="small faint" style="overflow-wrap:anywhere">{{ project.source_video_path }}</dd>
+      </dl>
+      {% if project.clips %}
+      <a class="btn btn-primary btn-lg" href="/projects/{{ project.id }}" style="margin-top:20px">Back to the project</a>
+      {% else %}
+      <form method="post" action="/projects/{{ project.id }}/find-clips" style="margin-top:20px">
+        <button class="btn btn-primary btn-lg">Next: find clips</button>
       </form>
       {% endif %}
     </div>
-
-    {% if probe_error %}
-    <div class="note note-err" style="margin-bottom:12px">{{ probe_error }}</div>
-    {% endif %}
-
-    {% if project.source_video_path %}
-      {% if thumb_exists %}
-      <img class="thumb" src="/media/thumbnails/project_{{ project.id }}.jpg" alt="Video thumbnail">
-      {% endif %}
-      <dl class="kv" style="margin-top:12px">
-        <dt>File name</dt><dd class="mono tiny">{{ project.source_video_path.split('\\')[-1].split('/')[-1] }}</dd>
-        <dt>Duration</dt><dd class="strong">{{ project.source_duration | fmt_duration }}
-          {% if project.source_duration > max_minutes * 60 %}<span class="pill pill-err">over limit</span>
-          {% else %}<span class="pill pill-ok">within {{ '%g' | format(max_hours) }} hours</span>{% endif %}</dd>
-        {% if info %}
-        <dt>Resolution</dt><dd class="mono">{{ info.resolution }} {% if info.width and info.height and info.width/info.height < 1 %}<span class="pill">portrait</span>{% else %}<span class="pill">landscape/square</span>{% endif %}</dd>
-        <dt>File size</dt><dd>{{ info.size | fmt_bytes }}</dd>
-        <dt>Codecs</dt><dd class="mono tiny">{{ info.video_codec }} / {{ info.audio_codec or 'no audio' }}</dd>
-        <dt>Frame rate</dt><dd class="mono">{{ info.fps }} fps</dd>
-        <dt>Container</dt><dd class="mono tiny">{{ info.format_name }}</dd>
-        {% endif %}
-        <dt>{{ "Stored at" if "uploads" in project.source_video_path else "Linked from" }}</dt><dd class="mono tiny faint">{{ project.source_video_path }}</dd>
-      </dl>
-
-      {% if info %}
-      <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap">
-        <video controls class="thumb" style="aspect-ratio:16/9; background:#000"
-               preload="metadata" src="{{ review_video_url(project) }}"></video>
-      </div>
-      {% endif %}
-
-      <details class="disclosure" style="margin-top:14px">
-        <summary>Replace recording</summary>
-        <div class="disclosure-body">
-          <p class="small muted">Uploading a new file keeps the old one on disk (renamed, never overwritten).</p>
-          <form method="post" action="/projects/{{ project.id }}/upload/remove"
-                data-confirm="Remove the source recording from this project? The clip jobs will stop working until a video is uploaded again.">
-            <button class="btn btn-danger btn-sm">Remove source from project</button>
-          </form>
-        </div>
-      </details>
-    {% else %}
-      <div class="empty">
-        <strong>Nothing uploaded yet</strong>
-        Your livestream will be stored locally under <span class="mono">data/uploads/project_{{ project.id }}/</span>.
-      </div>
-    {% endif %}
   </div>
 </div>
 
-<div class="card section" style="margin-top:16px">
-  <div class="card-head"><h2>What happens next</h2></div>
-  <div class="grid grid-3">
-    <div class="note"><strong>1. Validate</strong><br>Extension, stream readability and duration are checked with FFprobe before anything is stored.</div>
-    <div class="note"><strong>2. Store</strong><br>An uploaded file is copied into the project folder; a linked file is read in place. The original is never modified or overwritten.</div>
-    <div class="note"><strong>3. Continue</strong><br>Back on the project page you can transcribe the recording.</div>
-  </div>
-</div>
+<details class="disclosure section">
+  <summary>Use a different video</summary>
+  <div class="disclosure-body">
+    <p class="small muted" style="margin-top:0">Add the new file with either option below. The current one stays on disk; nothing is overwritten.</p>
+    <div class="clip-actions" style="margin-bottom:16px">
+      <form method="post" action="/projects/{{ project.id }}/upload/reprobe"><button class="btn btn-sm">Re-check this file</button></form>
+      <form method="post" action="/projects/{{ project.id }}/upload/remove"
+            data-confirm="Remove this video from the project? Clips can't be rendered until a video is added again.">
+        <button class="btn btn-sm btn-danger">Remove video from project</button>
+      </form>
+    </div>
+{% endif %}
 
+{# ------------------------------------------------------- two ways in #}
+<div class="grid grid-2">
+  <form class="card" method="post" action="/projects/{{ project.id }}/upload/link">
+    <h2>Use a file on this computer</h2>
+    <p class="small muted">Fastest for big recordings: nothing is copied, the app reads the video where it is.
+      In File Explorer, <strong>Shift + right-click</strong> the video, choose <em>Copy as path</em>, and paste it here.</p>
+    <div class="field">
+      <label for="local-path">File location</label>
+      <input id="local-path" type="text" name="local_path" required placeholder="C:\Users\you\Videos\livestream.mp4">
+      <div class="field-hint">Keep the file where it is until you've delivered the clips.</div>
+    </div>
+    <button class="btn {{ 'btn-primary' if not project.source_video_path }} btn-block" type="submit">Use this file</button>
+  </form>
+
+  <form class="card" id="upload-form" method="post" action="/projects/{{ project.id }}/upload" enctype="multipart/form-data">
+    <h2>Upload a file</h2>
+    <p class="small muted">Copies the video into the app's folder. Good for files on a USB drive or phone.</p>
+    <div class="dropzone" id="dropzone" style="position:relative" role="button" tabindex="0">
+      <div class="dz-title">Drop the video here</div>
+      <div class="dz-sub">or click to choose a file</div>
+      <input type="file" id="video-file" name="video_file" accept="{{ allowed | join(',') }}"
+             style="position:absolute; width:1px; height:1px; opacity:0" aria-label="Choose a video file">
+    </div>
+    <div class="upload-progress" id="upload-progress">
+      <div class="label"><span data-state>Starting…</span><span data-pct>0%</span></div>
+      <div class="progress"><i style="width:0%"></i></div>
+    </div>
+    <button class="btn btn-block" type="submit" style="margin-top:14px">Upload</button>
+    <div class="field-hint" style="text-align:center">{{ disk_free }} free on this drive</div>
+  </form>
+</div>
+{% if project.source_video_path %}
+  </div>
+</details>
+{% endif %}
 {% endblock %}

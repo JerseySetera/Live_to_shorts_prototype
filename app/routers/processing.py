@@ -124,6 +124,38 @@ def delete_transcript(request: Request, project_id: int, db: Session = Depends(g
     return redirect_with(f"/projects/{project_id}", msg="Transcript removed.")
 
 
+@router.post("/projects/{project_id}/find-clips")
+def find_clips(request: Request, project_id: int, db: Session = Depends(get_db)):
+    """One button: transcribe (if needed), then find the selling moments."""
+    project = get_project_or_404(db, project_id)
+    if not project.source_video_path:
+        return redirect_with(f"/projects/{project_id}/upload", err="Add the video first.")
+    if project.transcript is not None:
+        job_service.enqueue(db, project.id, "analyze", payload={"use_llm": True})
+        return redirect_with(
+            f"/projects/{project_id}",
+            msg="Finding the selling moments. This takes a few minutes; you can leave this page.",
+        )
+    if not config.ffmpeg_info()["available"]:
+        return redirect_with(f"/projects/{project_id}", err="FFmpeg is missing - see Settings > System check.")
+    avail = transcription_service.available()
+    if not avail.get("available"):
+        return redirect_with(
+            f"/projects/{project_id}",
+            err="Speech-to-text is not installed on this computer. Open 'Add a transcript yourself' "
+            "below and paste the text or import an .srt file.",
+        )
+    job_service.enqueue(
+        db, project.id, "transcribe", payload={"language": project.language, "then_analyze": True}
+    )
+    minutes = max(1, int(round((project.source_duration or 0) / 60 / 4)))
+    return redirect_with(
+        f"/projects/{project_id}",
+        msg=f"Finding clips: first listening to the video (about {minutes} min), then picking the "
+        "moments that sell. You can leave this page.",
+    )
+
+
 # ---------------------------------------------------------------- analysis --
 # The live-selling auto-clipper. It needs only a transcript: audio/visual
 # signals, chat replay and the product catalog are all optional and degrade
@@ -234,7 +266,8 @@ def cancel_job(request: Request, job_id: int, db: Session = Depends(get_db)):
     if was_running:
         return redirect_with(
             f"/projects/{job.project_id}",
-            msg=f"Stopping job #{job.id} - it ends within a few seconds.",
+            msg="Stopping. It ends at the next safe point, usually within a minute. "
+            "A speech-model download finishes first.",
         )
     return redirect_with(f"/projects/{job.project_id}", msg=f"Job #{job.id} cancelled.")
 

@@ -1,493 +1,277 @@
 {% extends "base.html" %}
-{% block content %}
-{% from "_trail.html" import crumbs %}
-{{ crumbs([('Dashboard', '/'), ('Projects', '/projects'), (project.project_name, '/projects/' ~ project.id), ('Clip editor', None)]) }}
 
-{% set approved_count = selected | selectattr('status','equalto','APPROVED') | list | length %}
-{% set rendered_count = selected | selectattr('status','in',['RENDERED','APPROVED']) | list | length %}
-
-<div class="toolbar">
-  <a class="btn btn-ghost" href="/projects/{{ project.id }}">← Project</a>
-  <div class="clip-meta" id="status-pills"
-       hx-get="/partials/status/{{ project.id }}" hx-trigger="every 4s" hx-swap="innerHTML">
-    <span class="pill {{ project.status | status_class }}">{{ project.status.replace('_',' ') }}</span>
-    <span class="pill pill-info">{{ selected|length }} selected</span>
-    <span class="pill pill-ok">{{ approved_count }} approved</span>
+{% block page_head %}
+<a class="back-link" href="/projects/{{ project.id }}">← {{ project.project_name }}</a>
+<div class="page-head">
+  <div>
+    <h1>Review clips</h1>
+    <div class="sub">Choose the clips you want, render them, then watch and approve each one.</div>
   </div>
-  <div class="spacer"></div>
-  <form method="post" action="/projects/{{ project.id }}/analyze">
-    <button class="btn">✨ {% if candidates %}Re-analyse{% else %}Analyse{% endif %}</button>
-  </form>
-  {% if candidates %}
-  <form method="post" action="/projects/{{ project.id }}/clips/auto-select">
-    <button class="btn">Auto-select all candidates</button>
-  </form>
-  {% endif %}
-  <form method="post" action="/projects/{{ project.id }}/clips/render">
-    <button class="btn btn-primary"
-            {% if selected|length < min_delivery or not project.source_video_path %}disabled
-            title="At least {{ min_delivery }} clip must be selected{% if not project.source_video_path %} and the recording must be uploaded{% endif %}"
-            {% endif %}>
-      ▶ Render {{ selected|length }} draft{{ '' if selected|length == 1 else 's' }} with FFmpeg
-    </button>
-  </form>
-  {% if selected|length >= min_delivery %}
-  <form method="post" action="/projects/{{ project.id }}/clips/render">
-    <input type="hidden" name="force" value="1">
-    <button class="btn btn-warn" {% if not ffmpeg.available %}disabled{% endif %}>Re-render all</button>
-  </form>
-  {% endif %}
 </div>
+{% endblock %}
+
+{% block content %}
+{% set to_render = selected | selectattr('status', 'in', ['SELECTED', 'FAILED']) | list %}
+{% set to_check = selected | selectattr('status', 'equalto', 'RENDERED') | list %}
+{% set approved = selected | selectattr('status', 'equalto', 'APPROVED') | list %}
+{% set chosen = selected + failed %}
 
 {% if not project.source_video_path %}
-<div class="note note-err section">No recording on this project yet — <a href="/projects/{{ project.id }}/upload">upload it first</a>.</div>
-{% elif not transcript %}
-<div class="note note-warn section">No transcript yet — you can still add clips by hand with timestamps,
-  but <a href="/projects/{{ project.id }}">transcribing first</a> makes selection much faster.</div>
+<div class="note note-err section">This project has no video yet. <a href="/projects/{{ project.id }}/upload">Add the video</a> first.</div>
+{% elif not transcript and not candidates %}
+<div class="note note-warn section">No clips found yet. Go back to the project and press <a href="/projects/{{ project.id }}">Find clips</a>, or add a clip by hand below.</div>
 {% endif %}
 
-<div class="grid grid-3">
-  {# ======================================================= player ====== #}
-  <div class="span-2">
-    <div class="card section" id="player-card">
-      <div class="card-head">
-        <h2>Preview &amp; clip editor</h2>
-        <span class="card-sub" id="player-source-label">source recording</span>
-      </div>
+{% if active_jobs %}
+<div class="note section" id="render-progress">
+  Working in the background: {{ active_jobs | length }} job{{ '' if active_jobs | length == 1 else 's' }}.
+  This page updates when they finish.
+  <div data-jobs-url="/partials/jobs/{{ project.id }}" data-jobs-interval="3000" style="margin-top:8px"></div>
+</div>
+{% endif %}
 
-      <div class="player-wrap">
-        <video id="clip-player" controls preload="metadata"
-               {% if project.source_video_path %}src="{{ review_video_url(project) }}"{% endif %}></video>
-      </div>
-      <div class="tiny faint" style="margin-top:6px; display:flex; gap:14px">
-        <span id="player-status">t = 00:00:00.000</span>
-        <span id="range-status"></span>
-      </div>
+{% macro card_attrs(c) -%}
+  data-clip-card data-id="{{ c.id }}" data-start="{{ c.start_time }}" data-end="{{ c.end_time }}"
+  data-title="{{ c.title }}" data-hook="{{ c.hook }}" data-caption="{{ c.caption }}"
+  data-cta="{{ c.cta }}" data-category="{{ c.category }}" data-explanation="{{ c.explanation }}"
+  data-crop="{{ c.crop_position }}" data-layout="{{ c.layout }}" data-product="{{ c.product_id or '' }}"
+  data-price="{{ c.price_text }}" data-offer="{{ c.offer_text }}" data-hashtags="{{ c.hashtags }}"
+  data-subs="{{ '1' if c.subtitle_enabled else '0' }}"
+  data-pauses="{{ '1' if c.remove_pauses else '0' }}" data-preset="{{ c.caption_preset }}"
+  data-status="{{ c.status }}" data-rendered="{{ media_url(c.output_path) }}"
+{%- endmacro %}
 
-      <div class="clip-actions" style="margin-top:10px">
-        <button class="btn btn-sm btn-primary" data-clip-action="play-range">▶ Play selected range</button>
-        <button class="btn btn-sm" data-clip-action="pause">⏸ Pause</button>
-        <button class="btn btn-sm" data-clip-action="set-start">⏱ Set start at playhead</button>
-        <button class="btn btn-sm" data-clip-action="set-end">⏱ Set end at playhead</button>
-      </div>
+{% macro score_badge(c) -%}
+  <span class="score {{ 'hot' if c.score >= 80 else ('good' if c.score >= 65 else '') }}" title="How strong this moment is (0–100)">{{ '%.0f' | format(c.score) }}</span>
+{%- endmacro %}
 
-      <form id="clip-editor-form" method="post" action="/clips/0/update" style="margin-top:14px">
-        <div class="time-fields">
-          <div class="field">
-            <label>Start (HH:MM:SS.mmm)</label>
-            <input type="text" id="clip-start" name="start_time" value="00:00:00.000" placeholder="00:00:00.000">
-          </div>
-          <div class="field">
-            <label>End (HH:MM:SS.mmm)</label>
-            <input type="text" id="clip-end" name="end_time" value="00:00:15.000" placeholder="00:00:15.000">
-          </div>
-          <div class="field" style="flex:0 0 auto">
-            <label>&nbsp;</label>
-            <span class="pill" id="editor-clip-id">no clip loaded</span>
-          </div>
-        </div>
-
-        <div class="field" style="margin-top:12px">
-          <label>Title</label>
-          <input type="text" name="title" maxlength="255" id="f-title" placeholder="Short title for the deliverables CSV">
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label>Category</label>
-            <select name="category" id="f-category">
-              {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
-            </select>
-          </div>
-          <div class="field">
-            <label>Framing layout</label>
-            <select name="layout" id="f-layout">
-              {% for l in layouts %}<option value="{{ l }}">{{ l }}</option>{% endfor %}
-            </select>
-          </div>
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label>Crop preset (crop / blur_pad)</label>
-            <select name="crop_position" id="f-crop">
-              {% for c in crops %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
-            </select>
-          </div>
-          <div class="field">
-            <label>Product</label>
-            <select name="product_id" id="f-product">
-              <option value="">— none —</option>
-              {% for p in products %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
-            </select>
-          </div>
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label>Price text (burned-in badge)</label>
-            <input type="text" name="price_text" id="f-price" maxlength="80" placeholder="₱499">
-          </div>
-          <div class="field">
-            <label>Offer text</label>
-            <input type="text" name="offer_text" id="f-offer" maxlength="160" placeholder="Buy 1 take 1 today">
-          </div>
-        </div>
-
-        <div class="field">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px">
-            <label style="margin:0">Hook (shown on screen at the start)</label>
-            <div class="tiny faint" style="display:flex; gap:6px">
-              <span class="link-btn" data-template-target="f-hook" data-template-text="Wait until you see this! 👀">👀 Wait...</span>
-              <span class="link-btn" data-template-target="f-hook" data-template-text="Best seller alert! 🚨">🚨 Best Seller</span>
-              <span class="link-btn" data-template-target="f-hook" data-template-text="Look at this quality! ✨">✨ Quality Check</span>
-              <span class="link-btn" data-template-target="f-hook" data-template-text="Limited stock available! 🏃">🏃 Limited Stock</span>
-            </div>
-          </div>
-          <textarea name="hook" id="f-hook" rows="2" placeholder="Opening line that stops the scroll"></textarea>
-        </div>
-        <div class="field">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px">
-            <label style="margin:0">Caption (post caption)</label>
-            <div class="tiny faint" style="display:flex; gap:6px">
-              <span class="link-btn" data-template-target="f-caption" data-template-text="✨ LIVE EXCLUSIVE! Grab yours now before it sells out! 🛍️✨ #LiveSelling #ShopeeLive #TikTokLive">🛍️ Live Exclusive</span>
-              <span class="link-btn" data-template-target="f-caption" data-template-text="🔥 Must-have find from our livestream! Quality guaranteed. 👇 Comment below to order! #MustHaves #LiveSale">🔥 Must-Have</span>
-              <span class="link-btn" data-template-target="f-caption" data-template-text="🚨 LIMITED TIME DEAL! Going fast. Don't miss out! Comment or message us to claim yours! 📦✨ #Promo #Sale">🚨 Flash Deal</span>
-            </div>
-          </div>
-          <textarea name="caption" id="f-caption" rows="2" placeholder="Caption for TikTok / Reels / Shorts"></textarea>
-        </div>
-        <div class="field">
-          <label>Hashtags</label>
-          <input type="text" name="hashtags" id="f-hashtags" maxlength="400" placeholder="#LiveSelling #ShopeeLive #TikTokMadeMeBuyIt">
-        </div>
-        <div class="field">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px">
-            <label style="margin:0">CTA (call to action)</label>
-            <div class="tiny faint" style="display:flex; gap:6px">
-              <span class="link-btn" data-template-target="f-cta" data-template-text="Comment your size and we'll check stock!">💬 Size & Stock</span>
-              <span class="link-btn" data-template-target="f-cta" data-template-text="Drop a 'READY' in the comments!">⚡ Drop READY</span>
-              <span class="link-btn" data-template-target="f-cta" data-template-text="Tap link in bio to order now!">🔗 Link in Bio</span>
-              <span class="link-btn" data-template-target="f-cta" data-template-text="Message us directly to claim!">📥 DM to Claim</span>
-            </div>
-          </div>
-          <input type="text" name="cta" id="f-cta" placeholder="e.g. Comment your size and we'll check stock">
-        </div>
-        <div class="field">
-          <label>Editor's note (why this moment works)</label>
-          <textarea name="explanation" id="f-explanation" rows="2"></textarea>
-        </div>
-
-        <label class="check">
-          <input type="checkbox" name="subtitle_enabled" id="f-subs" checked>
-          <span><strong>Burn subtitles</strong> for this clip (word-synced from the transcript) and overlay the hook, price and CTA.</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="remove_pauses" id="f-pauses" checked>
-          <span><strong>Remove pauses</strong> ({{ pause_mode }} in Settings) - untick for a moment where the silence matters, like a slow product reveal.</span>
-        </label>
-        <div class="field">
-          <label>Caption &amp; CTA style</label>
-          <select name="caption_preset" id="f-preset">
-            <option value="">Settings default ({{ (caption_presets | selectattr('key', 'equalto', default_preset) | first).label }})</option>
-            {% for p in caption_presets %}<option value="{{ p.key }}">{{ p.label }}</option>{% endfor %}
-          </select>
-          <div class="field-hint">See all styles side by side in <a href="/settings#clip-style">Settings</a>.</div>
-        </div>
-
-        <div class="clip-actions">
-          <button class="btn btn-primary" id="save-clip-btn" type="submit" disabled>Load a clip to edit</button>
-          <a class="btn" href="#add-candidate">+ New candidate</a>
-        </div>
-        <div class="field-hint">Editing start/end or text of a rendered clip returns it to SELECTED so it must be re-rendered and re-approved.</div>
-      </form>
+<div class="review">
+  {# ================================================================ list #}
+  <div>
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="chosen" aria-selected="{{ 'true' if chosen else 'false' }}">Chosen<span class="count">{{ chosen | length }}</span></button>
+      <button class="tab" role="tab" data-tab="suggested" aria-selected="{{ 'false' if chosen else 'true' }}">Suggested<span class="count">{{ candidates | length }}</span></button>
+      {% if rejected %}<button class="tab" role="tab" data-tab="rejected" aria-selected="false">Rejected<span class="count">{{ rejected | length }}</span></button>{% endif %}
     </div>
 
-    {# ------------------------------------------------- delivery set ---- #}
-    <div class="card section">
-      <div class="card-head">
-        <h2>Delivery set <span class="faint small">({{ selected|length }} selected · target {{ target_count }})</span></h2>
-        {% if selected|length >= target_count %}
-        <span class="pill pill-info">target reached</span>
-        {% else %}
-        <span class="pill pill-warn">{{ target_count - selected|length }} below target</span>
-        {% endif %}
-      </div>
-      <div class="field-hint" style="margin-bottom:10px">
-        Every clip above the quality bar can ship — the target is a goal, not a cap. At least {{ min_delivery }} approved clip is required.
-      </div>
-
-      {% if selected %}
-      <div class="grid" style="gap:10px">
-        {% for c in selected %}
-        <div class="clip-card {{ 'is-approved' if c.status == 'APPROVED' else 'is-selected' }}" id="clip-{{ c.id }}"
-             data-clip-card
-             data-id="{{ c.id }}" data-start="{{ c.start_time }}" data-end="{{ c.end_time }}"
-             data-title="{{ c.title | e }}" data-hook="{{ c.hook | e }}" data-caption="{{ c.caption | e }}"
-             data-cta="{{ c.cta | e }}" data-category="{{ c.category }}"
-             data-explanation="{{ c.explanation | e }}" data-crop="{{ c.crop_position }}"
-             data-layout="{{ c.layout }}" data-product="{{ c.product_id or '' }}"
-             data-price="{{ c.price_text | e }}" data-offer="{{ c.offer_text | e }}"
-             data-hashtags="{{ c.hashtags | e }}"
-             data-subs="{{ '1' if c.subtitle_enabled else '0' }}"
-             data-pauses="{{ '1' if c.remove_pauses else '0' }}" data-preset="{{ c.caption_preset }}"
-             data-rendered="{{ media_url(c.output_path) }}">
-          <div style="display:flex; gap:10px; align-items:flex-start">
-            <div class="mono small faint" style="width:22px">{{ loop.index }}</div>
-            <div style="flex:1">
-              <h4>{{ c.title }}</h4>
-              <div class="clip-meta">
-                <span class="pill {{ c.status | status_class }}">{{ c.status }}</span>
-                <span class="pill">{{ c.category }}</span>
-                <span class="pill {{ 'pill-ok' if c.score >= 75 else ('pill-info' if c.score >= 60 else '') }}">score {{ '%.0f' | format(c.score) }}</span>
-                {% if c.product_name %}<span class="pill">{{ c.product_name }}</span>{% endif %}
-                {% if c.price_text %}<span class="pill pill-ok">{{ c.price_text }}</span>{% endif %}
-                <span class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</span>
-                <span class="mono tiny faint">{{ c.duration | fmt_duration }}</span>
-                {% if c.output_path and c.rendered_duration and c.rendered_duration < c.duration - 0.5 %}
-                <span class="pill pill-info" title="Pauses removed in the rendered draft">⏩ {{ c.rendered_duration | fmt_duration }} after cuts</span>
-                {% endif %}
-                <span class="pill">{{ c.layout }}</span>
-                <span class="pill {{ 'badge-demo' if c.origin == 'demo' else '' }}">{{ c.origin }}</span>
-              </div>
-              {% if c.hook %}<div class="small muted">Hook: “{{ c.hook }}”</div>{% endif %}
-              {% if c.last_error %}<div class="tiny" style="color:#ffb3b6">{{ c.last_error }}</div>{% endif %}
-            </div>
-          </div>
-          <div class="clip-actions">
-            <button class="btn btn-sm" data-load-clip>Edit in player</button>
-            {% if c.output_path %}
-            <button class="btn btn-sm btn-warn" data-load-render>▶ Preview draft</button>
-            {% endif %}
-            {% if c.status == 'RENDERED' %}
-            <form method="post" action="/clips/{{ c.id }}/action">
-              <input type="hidden" name="action" value="approve">
-              <button class="btn btn-sm btn-ok">✓ Approve</button>
-            </form>
-            {% endif %}
-            <form method="post" action="/clips/{{ c.id }}/action"
-                  data-confirm="Reject '{{ c.title }}'? It leaves the delivery set and will not be packaged.">
-              <input type="hidden" name="action" value="reject">
-              <button class="btn btn-sm btn-danger">✕ Reject</button>
-            </form>
-            <form method="post" action="/clips/{{ c.id }}/action">
-              <input type="hidden" name="action" value="deselect">
-              <button class="btn btn-sm">Remove</button>
-            </form>
-          </div>
+    {# ------------------------------------------------------------ chosen #}
+    <div class="tab-panel review-list" data-panel="chosen" {% if not chosen %}hidden{% endif %}>
+      {% for c in chosen %}
+      <article class="clip-card review-item {{ 'is-approved' if c.status == 'APPROVED' else 'is-selected' }}" id="clip-{{ c.id }}" {{ card_attrs(c) }} tabindex="0">
+        <div class="top">
+          {{ score_badge(c) }}
+          <h4>{{ c.title or 'Untitled clip' }}</h4>
+          <span class="pill {{ c.status | status_class }}">{{ c.status | clip_label }}</span>
         </div>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="empty"><strong>No clips selected</strong>Pick candidates below (or add your own) and press “Add to delivery set”.</div>
-      {% endif %}
-    </div>
-
-    {# ------------------------------------------------------- candidates #}
-    <div class="card section" id="candidates">
-      <div class="card-head">
-        <h2>Candidates <span class="faint small">({{ candidates|length }})</span></h2>
         <div class="clip-meta">
-          <form method="post" action="/projects/{{ project.id }}/analyze">
-            <button class="btn btn-sm btn-primary" {% if not transcript %}disabled{% endif %}>✨ Analyse moments</button>
-          </form>
+          <span class="timecode when">{{ c.start_time | fmt_duration }} – {{ c.end_time | fmt_duration }}</span>
+          {% if c.output_path and c.rendered_duration and c.rendered_duration < c.duration - 0.5 %}
+          <span class="faint small" title="Pauses removed">{{ c.rendered_duration | fmt_duration }} after cuts</span>
+          {% endif %}
+          {% if c.price_text %}<span class="pill pill-accent">{{ c.price_text }}</span>{% endif %}
         </div>
-      </div>
-
-      {% if candidates %}
-      <div class="grid grid-2" style="gap:10px">
-        {% for c in candidates %}
-        <div class="clip-card" id="clip-{{ c.id }}" data-clip-card
-             data-id="{{ c.id }}" data-start="{{ c.start_time }}" data-end="{{ c.end_time }}"
-             data-title="{{ c.title | e }}" data-hook="{{ c.hook | e }}" data-caption="{{ c.caption | e }}"
-             data-cta="{{ c.cta | e }}" data-category="{{ c.category }}"
-             data-explanation="{{ c.explanation | e }}" data-crop="{{ c.crop_position }}"
-             data-layout="{{ c.layout }}" data-product="{{ c.product_id or '' }}"
-             data-price="{{ c.price_text | e }}" data-offer="{{ c.offer_text | e }}"
-             data-hashtags="{{ c.hashtags | e }}"
-             data-subs="{{ '1' if c.subtitle_enabled else '0' }}"
-             data-pauses="{{ '1' if c.remove_pauses else '0' }}" data-preset="{{ c.caption_preset }}"
-             data-rendered="{{ media_url(c.output_path) }}">
-          <h4>{{ c.title }}</h4>
-          <div class="clip-meta">
-            <span class="pill {{ c.status | status_class }}">{{ c.status }}</span>
-            <span class="pill {{ 'pill-ok' if c.score >= 75 else ('pill-info' if c.score >= 60 else '') }}">score {{ '%.0f' | format(c.score) }}</span>
-            <span class="pill">{{ c.category }}</span>
-            {% if c.product_name %}<span class="pill">{{ c.product_name }}</span>{% endif %}
-            {% if c.price_text %}<span class="pill pill-ok">{{ c.price_text }}</span>{% endif %}
-            <span class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</span>
-            <span class="mono tiny faint">{{ c.duration | fmt_duration }}</span>
-            <span class="pill">{{ c.layout }}</span>
-            <span class="pill {{ 'badge-demo' if c.origin == 'demo' else '' }}">{{ c.origin }}</span>
-          </div>
-          {% if c.hook %}<div class="small muted">“{{ c.hook }}”</div>{% endif %}
-          {% if c.transcript_evidence %}<div class="clip-quote">{{ c.transcript_evidence[:180] }}</div>{% endif %}
-          {% if c.chat_evidence %}<div class="tiny faint">Chat: {{ c.chat_evidence[:140] }}</div>{% endif %}
-          {% if c.explanation %}<div class="tiny faint">{{ c.explanation[:160] }}</div>{% endif %}
-          <div class="clip-actions">
-            <button class="btn btn-sm" data-load-clip>Edit in player</button>
-            <form method="post" action="/clips/{{ c.id }}/action">
-              <input type="hidden" name="action" value="select">
-              <button class="btn btn-sm btn-primary">+ Add to delivery set</button>
-            </form>
-            <form method="post" action="/clips/{{ c.id }}/delete"
-                  data-confirm="Delete candidate '{{ c.title }}'?">
-              <button class="btn btn-sm btn-danger">Delete</button>
-            </form>
-          </div>
+        {% if c.last_error %}<div class="small" style="color:#ffb0b8">{{ c.last_error[:160] }}</div>{% endif %}
+        <div class="clip-actions">
+          {% if c.status == 'RENDERED' %}
+          <form method="post" action="/clips/{{ c.id }}/action"><input type="hidden" name="action" value="approve">
+            <button class="btn btn-sm btn-ok">Approve</button></form>
+          {% endif %}
+          <form method="post" action="/clips/{{ c.id }}/action"><input type="hidden" name="action" value="deselect">
+            <button class="btn btn-sm btn-ghost">Remove</button></form>
+          <form method="post" action="/clips/{{ c.id }}/action" data-confirm="Reject this clip? It won't be delivered.">
+            <input type="hidden" name="action" value="reject"><button class="btn btn-sm btn-ghost">Reject</button></form>
         </div>
-        {% endfor %}
-      </div>
+      </article>
       {% else %}
-      <div class="empty">
-        <strong>No candidates yet</strong>
-        {% if not transcript %}
-          Add a transcript first, or create a clip manually below.
-        {% else %}
-          Run “Analyse moments” or add a clip manually below.
-        {% endif %}
-      </div>
-      {% endif %}
+      <div class="empty"><strong>No clips chosen yet</strong>Open the Suggested tab and press Choose on the moments you like.</div>
+      {% endfor %}
     </div>
 
-    {# --------------------------------------------------- manual add ---- #}
-    <details class="disclosure section" id="add-candidate">
-      <summary>Add a candidate clip manually</summary>
+    {# --------------------------------------------------------- suggested #}
+    <div class="tab-panel review-list" data-panel="suggested" {% if chosen %}hidden{% endif %}>
+      {% if candidates %}
+      <form method="post" action="/projects/{{ project.id }}/clips/auto-select" data-confirm="Choose all {{ candidates | length }} suggested clips?">
+        <button class="btn btn-sm btn-ghost">Choose all {{ candidates | length }}</button>
+      </form>
+      {% endif %}
+      {% for c in candidates | sort(attribute='score', reverse=True) %}
+      <article class="clip-card review-item" id="clip-{{ c.id }}" {{ card_attrs(c) }} tabindex="0">
+        <div class="top">
+          {{ score_badge(c) }}
+          <h4>{{ c.title or 'Untitled moment' }}</h4>
+        </div>
+        <div class="clip-meta">
+          <span class="timecode when">{{ c.start_time | fmt_duration }} – {{ c.end_time | fmt_duration }}</span>
+          <span class="faint small">{{ c.category }}</span>
+          {% if c.price_text %}<span class="pill pill-accent">{{ c.price_text }}</span>{% endif %}
+        </div>
+        {% if c.transcript_evidence %}<div class="clip-quote">“{{ c.transcript_evidence[:150] }}{{ '…' if c.transcript_evidence | length > 150 }}”</div>{% endif %}
+        <div class="clip-actions">
+          <form method="post" action="/clips/{{ c.id }}/action"><input type="hidden" name="action" value="select">
+            <button class="btn btn-sm btn-primary">Choose</button></form>
+          <form method="post" action="/clips/{{ c.id }}/delete" data-confirm="Delete this suggestion?">
+            <button class="btn btn-sm btn-ghost">Delete</button></form>
+        </div>
+      </article>
+      {% else %}
+      <div class="empty"><strong>No suggestions</strong>
+        {% if transcript %}Every suggestion has been chosen or removed. <a href="/projects/{{ project.id }}#tuning">Find clips again</a> for more.{% else %}Press Find clips on the project page first.{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    {# ---------------------------------------------------------- rejected #}
+    {% if rejected %}
+    <div class="tab-panel review-list" data-panel="rejected" hidden>
+      {% for c in rejected %}
+      <article class="clip-card review-item is-rejected" id="clip-{{ c.id }}" {{ card_attrs(c) }} tabindex="0">
+        <div class="top">{{ score_badge(c) }}<h4>{{ c.title }}</h4></div>
+        <span class="timecode when">{{ c.start_time | fmt_duration }} – {{ c.end_time | fmt_duration }}</span>
+        <div class="clip-actions">
+          <form method="post" action="/clips/{{ c.id }}/action"><input type="hidden" name="action" value="select">
+            <button class="btn btn-sm">Choose again</button></form>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <details class="disclosure" id="add-candidate" style="margin-top:14px">
+      <summary>Add a clip by hand</summary>
       <div class="disclosure-body">
-        <form method="post" action="/projects/{{ project.id }}/clips" style="padding-top:10px">
+        <form method="post" action="/projects/{{ project.id }}/clips">
           <div class="field-row">
-            <div class="field">
-              <label>Start (HH:MM:SS.mmm or seconds)</label>
-              <input type="text" name="start_time" value="00:00:00.000" required>
-            </div>
-            <div class="field">
-              <label>End</label>
-              <input type="text" name="end_time" value="00:00:20.000" required>
-            </div>
+            <div class="field"><label>Start</label><input type="text" name="start_time" value="00:00:00.000" required></div>
+            <div class="field"><label>End</label><input type="text" name="end_time" value="00:00:20.000" required></div>
           </div>
-          <div class="field-hint" style="margin-bottom:10px">
-            Duration must be between {{ clip_min }} and {{ clip_max }} seconds and inside the recording
-            ({{ project.source_duration | fmt_duration }}).
-          </div>
+          <div class="field-hint" style="margin:-6px 0 10px">{{ clip_min }}–{{ clip_max }} seconds long. Tip: play the video and use "Set start / Set end".</div>
+          <div class="field"><label>Title</label><input type="text" name="title" placeholder="What happens in this clip" required></div>
           <div class="field-row">
-            <div class="field">
-              <label>Category</label>
-              <select name="category">{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>
-            </div>
-            <div class="field">
-              <label>Layout</label>
-              <select name="layout">{% for l in layouts %}<option value="{{ l }}">{{ l }}</option>{% endfor %}</select>
-            </div>
+            <div class="field"><label>Price</label><input type="text" name="price_text" placeholder="₱499"></div>
+            <div class="field"><label>Deal</label><input type="text" name="offer_text" placeholder="Buy 1 take 1"></div>
           </div>
-          <div class="field-row">
-            <div class="field">
-              <label>Title</label>
-              <input type="text" name="title" placeholder="Clip title" required>
-            </div>
-            <div class="field">
-              <label>Product</label>
-              <select name="product_id">
-                <option value="">— none —</option>
-                {% for p in products %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
-              </select>
-            </div>
-          </div>
-          <div class="field-row">
-            <div class="field"><label>Price text</label><input type="text" name="price_text" placeholder="₱499"></div>
-            <div class="field"><label>Offer text</label><input type="text" name="offer_text" placeholder="Buy 1 take 1"></div>
-          </div>
-          <div class="field"><label>Hook</label><input type="text" name="hook" placeholder="Opening line"></div>
-          <div class="field"><label>Caption</label><textarea name="caption" rows="2"></textarea></div>
-          <div class="field"><label>Hashtags</label><input type="text" name="hashtags" placeholder="#LiveSelling #ShopeeLive"></div>
-          <div class="field"><label>CTA</label><input type="text" name="cta" placeholder="Call to action"></div>
-          <div class="field"><label>Explanation (optional)</label><input type="text" name="explanation"></div>
-          <button class="btn btn-primary" type="submit">Add candidate</button>
+          <div class="field"><label>Hook (first words on screen)</label><input type="text" name="hook"></div>
+          <div class="field"><label>Call to action</label><input type="text" name="cta" placeholder="Comment MINE"></div>
+          <input type="hidden" name="category" value="{{ categories[0] }}">
+          <input type="hidden" name="layout" value="{{ project.layout_default or layouts[0] }}">
+          <button class="btn btn-primary" type="submit">Add clip</button>
         </form>
       </div>
     </details>
   </div>
 
-  {# ========================================================= right ===== #}
-  <div>
-    <div class="card section">
-      <div class="card-head"><h2>Jobs</h2><span class="card-sub">live</span></div>
-      <div data-jobs-url="/partials/jobs/{{ project.id }}" data-jobs-interval="2500">
-        <div class="note">Loading…</div>
+  {# =============================================================== stage #}
+  <div class="review-stage" id="player-card">
+    <div class="stage-player">
+      <div class="player-wrap">
+        <video id="clip-player" controls preload="metadata"
+               {% if project.source_video_path %}src="{{ review_video_url(project) }}"{% endif %}></video>
       </div>
-      <div class="field-hint" style="margin-top:8px">Renders run one at a time. The page stays usable while they run.</div>
+      <div class="player-label">
+        <span id="player-source-label">Original video</span> ·
+        <span id="player-status" class="timecode">0:00</span>
+        <button type="button" class="btn btn-sm btn-ghost" id="toggle-source" hidden>Watch original</button>
+      </div>
+      <div class="clip-actions" style="justify-content:center; margin-top:10px">
+        <button class="btn btn-sm" data-clip-action="play-range">▶ Play clip</button>
+        <button class="btn btn-sm btn-ghost" data-clip-action="set-start">Set start here</button>
+        <button class="btn btn-sm btn-ghost" data-clip-action="set-end">Set end here</button>
+      </div>
     </div>
 
-    <div class="card section">
-      <div class="card-head"><h2>Progress</h2></div>
-      <div class="grid" style="gap:8px">
-        <div class="stat card-tight"><div class="stat-label">Selected</div><div class="stat-value" style="font-size:1.3rem">{{ selected|length }}</div></div>
-        <div class="stat card-tight"><div class="stat-label">Rendered</div><div class="stat-value" style="font-size:1.3rem">{{ rendered_count }}</div></div>
-        <div class="stat card-tight"><div class="stat-label">Approved</div><div class="stat-value" style="font-size:1.3rem">{{ approved_count }}</div></div>
-      </div>
-      {% if approved_count >= min_delivery and approved_count == selected|length %}
-      <div class="note note-ok" style="margin-top:12px">
-        <strong>All selected clips approved.</strong>
-        <div style="margin-top:8px"><a class="btn btn-primary btn-block" href="/deliveries">Go to delivery →</a></div>
-      </div>
-      {% endif %}
-    </div>
+    <div class="stage-edit card">
+      <form id="clip-editor-form" method="post" action="/clips/0/update">
+        <div class="card-head">
+          <h2 id="editor-title">Pick a clip</h2>
+          <span class="pill" id="editor-clip-id">nothing loaded</span>
+        </div>
+        <div class="time-fields" style="margin-bottom:6px">
+          <div class="field"><label for="clip-start">Starts at</label><input type="text" id="clip-start" name="start_time" value="00:00:00.000"></div>
+          <div class="field"><label for="clip-end">Ends at</label><input type="text" id="clip-end" name="end_time" value="00:00:15.000"></div>
+        </div>
+        <div class="field-hint" id="range-status" data-min="{{ clip_min }}" data-max="{{ clip_max }}" style="margin:0 0 12px">{{ clip_min }}–{{ clip_max }} seconds</div>
 
-    {% if analysis.generated_at %}
-    <div class="card section">
-      <div class="card-head"><h2>Last analysis</h2></div>
-      <div class="clip-meta">
-        <span class="pill pill-info">{{ analysis.candidate_count }} candidates</span>
-        <span class="pill">{{ analysis.layout }}</span>
-        <span class="pill">{{ analysis.chat.message_count if analysis.chat else 0 }} chat cues</span>
-      </div>
-      <div class="tiny faint" style="margin-top:8px">{{ analysis.generated_at }}</div>
-      {% if analysis.warnings %}
-      <div class="note note-warn" style="margin-top:8px">
-        {% for w in analysis.warnings %}<div>{{ w }}</div>{% endfor %}
-      </div>
-      {% endif %}
-      <div style="margin-top:10px"><a class="btn btn-sm" href="/projects/{{ project.id }}#analysis">Full analysis</a></div>
-    </div>
-    {% endif %}
-
-    {% if rejected %}
-    <div class="card section" style="opacity:.85">
-      <div class="card-head"><h2>Rejected <span class="faint small">({{ rejected|length }})</span></h2></div>
-      <div class="grid" style="gap:8px">
-        {% for c in rejected %}
-        <div class="clip-card is-rejected">
-          <div class="small strong">{{ c.title }}</div>
-          <div class="clip-meta">
-            <span class="mono tiny">{{ c.start_time | fmt_duration }} → {{ c.end_time | fmt_duration }}</span>
-            <span class="pill pill-err">not delivered</span>
-          </div>
-          <div class="clip-actions">
-            <button class="btn btn-sm" data-load-clip>Edit</button>
-            <form method="post" action="/clips/{{ c.id }}/action">
-              <input type="hidden" name="action" value="select">
-              <button class="btn btn-sm">Re-add</button>
-            </form>
+        <div class="field"><label for="f-title">Title</label><input type="text" name="title" maxlength="255" id="f-title"></div>
+        <div class="field">
+          <label for="f-hook">Hook (on screen for the first seconds)</label>
+          <textarea name="hook" id="f-hook" rows="2" placeholder="The line that stops the scroll"></textarea>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="f-price">Price sticker</label><input type="text" name="price_text" id="f-price" maxlength="80" placeholder="₱499"></div>
+          <div class="field"><label for="f-offer">Deal</label><input type="text" name="offer_text" id="f-offer" maxlength="160" placeholder="Buy 1 take 1"></div>
+        </div>
+        <div class="field">
+          <label for="f-cta">Call to action (end of clip)</label>
+          <input type="text" name="cta" id="f-cta" placeholder="Comment MINE + your size">
+          <div class="clip-meta" style="margin-top:6px">
+            <span class="link-btn" data-template-target="f-cta" data-template-text="Comment MINE + your size">Comment MINE</span>
+            <span class="link-btn" data-template-target="f-cta" data-template-text="Tap the yellow basket to order">Yellow basket</span>
+            <span class="link-btn" data-template-target="f-cta" data-template-text="Message us to claim yours">Message us</span>
           </div>
         </div>
-        {% endfor %}
-      </div>
-    </div>
-    {% endif %}
+        <div class="field">
+          <label for="f-preset">Caption style</label>
+          <select name="caption_preset" id="f-preset">
+            <option value="">Default ({{ (caption_presets | selectattr('key', 'equalto', default_preset) | first).label }})</option>
+            {% for p in caption_presets %}<option value="{{ p.key }}">{{ p.label }}</option>{% endfor %}
+          </select>
+          <div class="field-hint">See them side by side in <a href="/settings#clip-style">Settings</a>.</div>
+        </div>
+        <label class="check"><input type="checkbox" name="subtitle_enabled" id="f-subs" checked>
+          <span><strong>Captions on</strong>, plus hook, price and call to action</span></label>
+        <label class="check"><input type="checkbox" name="remove_pauses" id="f-pauses" checked>
+          <span><strong>Cut the pauses</strong> ({{ pause_mode }}). Untick when the silence matters, like a slow reveal.</span></label>
 
-    <div class="card section">
-      <div class="card-head"><h2>How approval works</h2></div>
-      <ol class="small muted" style="padding-left:18px; line-height:1.9; margin:0">
-        <li>Every clip must be <strong>rendered</strong> first.</li>
-        <li>Only a rendered draft can be <strong>approved</strong>.</li>
-        <li>Rejected clips are excluded from the ZIP.</li>
-        <li>At least {{ min_delivery }} clip must be approved before delivery.</li>
-        <li>Every approved clip above the quality bar ships — the target ({{ target_count }}) is a goal.</li>
-        <li>Nothing is ever published to social media.</li>
-      </ol>
+        <details style="margin:12px 0">
+          <summary class="small muted" style="cursor:pointer">More details: post caption, hashtags, framing, product</summary>
+          <div style="margin-top:12px">
+            <div class="field"><label for="f-caption">Post caption</label><textarea name="caption" id="f-caption" rows="2"></textarea></div>
+            <div class="field"><label for="f-hashtags">Hashtags</label><input type="text" name="hashtags" id="f-hashtags" maxlength="400"></div>
+            <div class="field-row">
+              <div class="field"><label for="f-layout">Framing</label>
+                <select name="layout" id="f-layout">{% for l in layouts %}<option value="{{ l }}">{{ l }}</option>{% endfor %}</select></div>
+              <div class="field"><label for="f-crop">Crop position</label>
+                <select name="crop_position" id="f-crop">{% for c in crops %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+            </div>
+            <div class="field-row">
+              <div class="field"><label for="f-category">Moment type</label>
+                <select name="category" id="f-category">{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+              <div class="field"><label for="f-product">Product</label>
+                <select name="product_id" id="f-product"><option value="">None</option>
+                  {% for p in products %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+            </div>
+            <div class="field"><label for="f-explanation">Note</label><textarea name="explanation" id="f-explanation" rows="2"></textarea></div>
+          </div>
+        </details>
+
+        <button class="btn btn-primary btn-block" id="save-clip-btn" type="submit" disabled>Pick a clip to edit</button>
+        <div class="field-hint" style="text-align:center">Saving changes to a rendered clip sends it back to be rendered again.</div>
+      </form>
     </div>
   </div>
 </div>
 
+{# ========================================================== action bar #}
+<div class="actionbar">
+  <div class="summary">
+    <b>{{ chosen | length }}</b> chosen ·
+    <b>{{ to_render | length }}</b> to render ·
+    <b>{{ to_check | length }}</b> to check ·
+    <b>{{ approved | length }}</b> approved
+  </div>
+  {% if to_render %}
+  <form method="post" action="/projects/{{ project.id }}/clips/render">
+    <button class="btn {{ 'btn-primary' if not approved or to_render else '' }}" {% if not ffmpeg.available %}disabled{% endif %}>
+      Render {{ to_render | length }} clip{{ '' if to_render | length == 1 else 's' }}
+    </button>
+  </form>
+  {% endif %}
+  {% if approved | length >= min_delivery %}
+  <form method="post" action="/projects/{{ project.id }}/deliver">
+    <button class="btn {{ 'btn-primary' if not to_render else '' }}">Build delivery ZIP ({{ approved | length }})</button>
+  </form>
+  {% endif %}
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -496,95 +280,151 @@
     var form = document.getElementById("clip-editor-form");
     var saveBtn = document.getElementById("save-clip-btn");
     var idPill = document.getElementById("editor-clip-id");
+    var title = document.getElementById("editor-title");
     var player = document.getElementById("clip-player");
     var label = document.getElementById("player-source-label");
+    var toggle = document.getElementById("toggle-source");
     var sourceSrc = player ? player.getAttribute("src") : "";
+    var current = null;
 
     function setValue(id, value) {
       var el = document.getElementById(id);
       if (el) el.value = value == null ? "" : value;
     }
 
-    document.addEventListener("click", function (event) {
-      var loadBtn = event.target.closest("[data-load-clip]");
-      var renderBtn = event.target.closest("[data-load-render]");
-      if (!loadBtn && !renderBtn) return;
+    // --- tabs ---------------------------------------------------------
+    document.querySelectorAll("[data-tab]").forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        document.querySelectorAll("[data-tab]").forEach(function (t) {
+          t.setAttribute("aria-selected", t === tab ? "true" : "false");
+        });
+        document.querySelectorAll("[data-panel]").forEach(function (panel) {
+          panel.hidden = panel.getAttribute("data-panel") !== tab.getAttribute("data-tab");
+        });
+      });
+    });
 
-      var card = event.target.closest("[data-clip-card]");
+    function showSource(card) {
+      if (!player || !sourceSrc) return;
+      if (player.getAttribute("src") !== sourceSrc) { player.src = sourceSrc; player.load(); }
+      label.textContent = "Original video";
+      var start = parseFloat(card.getAttribute("data-start"));
+      var seek = function () { player.currentTime = start; player.removeEventListener("loadedmetadata", seek); };
+      if (player.readyState >= 1) { player.currentTime = start; } else { player.addEventListener("loadedmetadata", seek); }
+      toggle.hidden = !card.getAttribute("data-rendered");
+      toggle.textContent = "Watch rendered clip";
+      toggle.dataset.mode = "source";
+    }
+
+    function showRendered(card) {
+      var src = card.getAttribute("data-rendered");
+      if (!src || !player) return showSource(card);
+      player.src = src; player.load();
+      // show the first frame instead of a black box
+      var poster = function () { player.currentTime = 0.05; player.removeEventListener("loadedmetadata", poster); };
+      player.addEventListener("loadedmetadata", poster);
+      label.textContent = "Rendered clip";
+      toggle.hidden = false;
+      toggle.textContent = "Watch original";
+      toggle.dataset.mode = "rendered";
+    }
+
+    function load(card, userAction) {
       if (!card) return;
-
-      if (renderBtn) {
-        var src = card.getAttribute("data-rendered");
-        if (src && player) {
-          player.src = src;
-          player.load();
-          if (label) label.textContent = "rendered draft (clip #" + card.getAttribute("data-id") + ")";
-          document.getElementById("player-card").scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-        return;
+      if (userAction && window.innerWidth <= 1180) {
+        // stacked layout: the player is below the list, bring it into view
+        setTimeout(function () { document.getElementById("player-card").scrollIntoView({ behavior: "smooth", block: "start" }); }, 50);
       }
-
+      if (current) current.classList.remove("is-active");
+      current = card;
+      card.classList.add("is-active");
       var id = card.getAttribute("data-id");
       form.action = "/clips/" + id + "/update";
       setValue("clip-start", window.clipFmt(parseFloat(card.getAttribute("data-start"))));
       setValue("clip-end", window.clipFmt(parseFloat(card.getAttribute("data-end"))));
-      setValue("f-title", card.getAttribute("data-title"));
-      setValue("f-category", card.getAttribute("data-category"));
-      setValue("f-crop", card.getAttribute("data-crop"));
-      setValue("f-layout", card.getAttribute("data-layout"));
-      setValue("f-product", card.getAttribute("data-product"));
-      setValue("f-price", card.getAttribute("data-price"));
-      setValue("f-offer", card.getAttribute("data-offer"));
-      setValue("f-hashtags", card.getAttribute("data-hashtags"));
-      setValue("f-hook", card.getAttribute("data-hook"));
-      setValue("f-caption", card.getAttribute("data-caption"));
-      setValue("f-cta", card.getAttribute("data-cta"));
-      setValue("f-explanation", card.getAttribute("data-explanation"));
-      var subs = document.getElementById("f-subs");
-      if (subs) subs.checked = card.getAttribute("data-subs") === "1";
-      var pauses = document.getElementById("f-pauses");
-      if (pauses) pauses.checked = card.getAttribute("data-pauses") !== "0";
+      ["title", "category", "crop", "layout", "product", "price", "offer", "hashtags", "hook",
+       "caption", "cta", "explanation"].forEach(function (key) {
+        setValue("f-" + key, card.getAttribute("data-" + key));
+      });
+      document.getElementById("f-subs").checked = card.getAttribute("data-subs") === "1";
+      document.getElementById("f-pauses").checked = card.getAttribute("data-pauses") !== "0";
       setValue("f-preset", card.getAttribute("data-preset") || "");
-
       saveBtn.disabled = false;
-      saveBtn.textContent = "Save clip #" + id;
-      idPill.textContent = "editing clip #" + id;
-      idPill.className = "pill pill-accent";
+      saveBtn.textContent = "Save changes";
+      title.textContent = card.getAttribute("data-title") || "Untitled clip";
+      var status = card.querySelector(".pill[class*='st-']");
+      idPill.textContent = status ? status.textContent : "Suggested";
+      idPill.className = status ? status.className : "pill";
+      updateRange();
+      if (card.getAttribute("data-rendered")) { showRendered(card); } else { showSource(card); }
+    }
 
-      if (player && sourceSrc) { player.src = sourceSrc; player.load(); }
-      if (label) label.textContent = "source recording";
-      if (player) player.currentTime = parseFloat(card.getAttribute("data-start"));
-
-      document.getElementById("player-card").scrollIntoView({ behavior: "smooth", block: "start" });
+    function updateRange() {
       var status = document.getElementById("range-status");
-      if (status) {
-        var d = parseFloat(card.getAttribute("data-end")) - parseFloat(card.getAttribute("data-start"));
-        status.textContent = "Duration " + d.toFixed(1) + "s ✓";
-        status.style.color = "#35d07f";
-      }
+      var s = window.clipToSeconds(document.getElementById("clip-start").value);
+      var e = window.clipToSeconds(document.getElementById("clip-end").value);
+      if (!status || isNaN(s) || isNaN(e)) return;
+      var d = e - s, min = parseFloat(status.dataset.min), max = parseFloat(status.dataset.max);
+      var ok = d >= min && d <= max;
+      status.textContent = d.toFixed(1) + " seconds" + (ok ? "" : " (needs " + min + "–" + max + ")");
+      status.style.color = ok ? "" : "var(--warn)";
+    }
+    ["clip-start", "clip-end"].forEach(function (id) {
+      document.getElementById(id).addEventListener("input", updateRange);
     });
 
-    // Template quick-fill click handler
+    toggle.addEventListener("click", function () {
+      if (!current) return;
+      if (toggle.dataset.mode === "rendered") { showSource(current); } else { showRendered(current); }
+    });
+
+    // Click / Enter on a card loads it; buttons inside the card keep their own job.
+    document.addEventListener("click", function (event) {
+      if (event.target.closest("button, a, form, input, select, textarea")) return;
+      var card = event.target.closest(".review-item");
+      if (card) load(card, true);
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter") return;
+      var card = event.target.closest && event.target.closest(".review-item");
+      if (card && event.target === card) load(card, true);
+    });
+
+    // "Play clip" / "Set start" act on the original video timeline.
+    document.addEventListener("click", function (event) {
+      var btn = event.target.closest("[data-clip-action]");
+      if (btn && current && toggle.dataset.mode === "rendered") { showSource(current); }
+    }, true);
+
+    // Quick-fill chips
     document.addEventListener("click", function (event) {
       var chip = event.target.closest("[data-template-target]");
       if (!chip) return;
-      var targetId = chip.getAttribute("data-template-target");
-      var text = chip.getAttribute("data-template-text");
-      var input = document.getElementById(targetId);
-      if (input) {
-        input.value = text;
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-        input.focus();
-      }
+      var input = document.getElementById(chip.getAttribute("data-template-target"));
+      if (input) { input.value = chip.getAttribute("data-template-text"); input.focus(); }
     });
-    if (player) {
-      player.addEventListener("loadstart", function () {
-        if (player.src && player.src.indexOf("/media/") > -1 && label &&
-            label.textContent.indexOf("rendered") === -1) {
-          sourceSrc = player.src;
-        }
-      });
+
+    // Open the clip named in the URL (#clip-12), else the first one waiting for attention.
+    var fromHash = location.hash && document.querySelector(location.hash + ".review-item");
+    var first = fromHash
+      || document.querySelector("[data-panel='chosen'] .review-item[data-status='RENDERED']")
+      || document.querySelector("[data-panel]:not([hidden]) .review-item");
+    if (fromHash) {
+      var panel = fromHash.closest("[data-panel]");
+      var tab = panel && document.querySelector("[data-tab='" + panel.getAttribute("data-panel") + "']");
+      if (tab) tab.click();
     }
+    if (first) load(first);
+
+    {% if active_jobs %}
+    // Refresh when the background work is done so new renders show up.
+    var poll = setInterval(function () {
+      fetch("/api/jobs?project_id={{ project.id }}&active_only=true")
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (jobs) { if (jobs && jobs.length === 0) { clearInterval(poll); location.reload(); } })
+        .catch(function () {});
+    }, 4000);
+    {% endif %}
   })();
 </script>
 {% endblock %}

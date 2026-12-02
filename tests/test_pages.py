@@ -64,13 +64,13 @@ def _seed_rich_project(db, project):
 
 
 def test_empty_pages_render(client, fresh_db):
-    assert "Dashboard" in _ok(client, "/")
-    assert "Projects" in _ok(client, "/projects")
-    assert "New" in _ok(client, "/projects/new")
-    assert "Clip Editor" in _ok(client, "/clips")
+    assert "Turn a livestream into sales clips" in _ok(client, "/")  # empty home invites a first project
+    assert "All projects" in _ok(client, "/projects")
+    assert "New project" in _ok(client, "/projects/new")
+    assert client.get("/clips", follow_redirects=False).headers["location"] == "/"
     assert "Deliveries" in _ok(client, "/deliveries")
     assert "Settings" in _ok(client, "/settings")
-    assert "Analytics" in _ok(client, "/analytics")
+    assert "Insights" in _ok(client, "/analytics")
 
 
 def test_project_pages_render(client, fresh_db, project):
@@ -90,7 +90,7 @@ def test_project_pages_render(client, fresh_db, project):
 
 def test_settings_page_exposes_new_detection_fields(client, fresh_db):
     page = _ok(client, "/settings")
-    for label in ("quality bar", "layout", "caption", "chat", "product"):
+    for label in ("minimum score", "framing", "caption", "chat", "local ai"):
         assert label in page.lower()
 
 

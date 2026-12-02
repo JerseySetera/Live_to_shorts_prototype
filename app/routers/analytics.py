@@ -118,7 +118,7 @@ def analytics_page(request: Request, db: Session = Depends(get_db)):
         request,
         "analytics.html",
         {
-            "page_title": "Analytics",
+            "page_title": "Insights",
             "m": metrics,
             "expense_categories": EXPENSE_CATEGORIES,
         },

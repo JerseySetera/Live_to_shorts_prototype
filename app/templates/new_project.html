@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block content_class %}content-narrow{% endblock %}
+
+{% block page_head %}
+<a class="back-link" href="/">← Projects</a>
+<div class="page-head">
+  <div>
+    <h1>New project</h1>
+    <div class="sub">One project per livestream recording. You'll add the video next.</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<form class="card" method="post" action="/projects" id="new-project" style="max-width:640px">
+  <div class="field">
+    <label for="np-name">Project name <span class="req">*</span></label>
+    <input id="np-name" type="text" name="project_name" required maxlength="255" autofocus
+           placeholder="e.g. Snowtee sneaker live, 28 Nov">
+  </div>
+
+  <div class="field-row">
+    <div class="field">
+      <label for="np-client">Client</label>
+      <select id="np-client" name="client_id">
+        <option value="">No client</option>
+        {% for c in clients %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="np-new-client">Or a new client</label>
+      <input id="np-new-client" type="text" name="new_client_name" placeholder="Client name">
+    </div>
+  </div>
+
+  <div class="field-row">
+    <div class="field">
+      <label for="np-platform">Where it was streamed</label>
+      <select id="np-platform" name="platform">
+        {% for p in platforms %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="np-lang">Language spoken</label>
+      <select id="np-lang" name="language">
+        {% for l in languages %}<option value="{{ l }}" {% if l == settings.default_language %}selected{% endif %}>{{ l }}</option>{% endfor %}
+      </select>
+      <div class="field-hint">Taglish works best for mixed Tagalog and English.</div>
+    </div>
+  </div>
+
+  <details style="margin:4px 0 14px">
+    <summary class="small muted" style="cursor:pointer">More details (optional): product, price, deadline</summary>
+    <div style="margin-top:12px">
+      <div class="field">
+        <label for="np-cat">Product category</label>
+        <select id="np-cat" name="product_category">{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>
+      </div>
+      <div class="field">
+        <label for="np-details">What's being sold</label>
+        <textarea id="np-details" name="product_details" rows="2" placeholder="Brands, models, price range…"></textarea>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="np-price">Package price (PHP)</label>
+          <input id="np-price" type="number" name="package_price" step="0.01" min="0" value="{{ default_price }}">
+        </div>
+        <div class="field">
+          <label for="np-deadline">Deadline</label>
+          <input id="np-deadline" type="date" name="deadline">
+        </div>
+      </div>
+      <input type="hidden" name="new_client_contact" value="">
+    </div>
+  </details>
+
+  <label class="check">
+    <input type="checkbox" name="source_permission" required>
+    <span>The seller <strong>owns this video</strong> and lets us cut it into clips.</span>
+  </label>
+  <label class="check" style="margin-bottom:18px">
+    <input type="checkbox" name="music_rights_confirmed" required>
+    <span>Music and other content in the video are <strong>cleared for reuse</strong>.</span>
+  </label>
+
+  <button class="btn btn-primary btn-lg btn-block" type="submit">Create project and add video</button>
+</form>
+{% endblock %}

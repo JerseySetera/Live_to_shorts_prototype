@@ -1,146 +1,83 @@
 {% extends "base.html" %}
-{% block content %}
 
-<div class="grid grid-6 section">
-  <div class="stat">
-    <div class="stat-label">Total projects</div>
-    <div class="stat-value">{{ stats.total_projects }}</div>
-    <div class="stat-note">in this workspace</div>
+{% block page_head %}
+<div class="page-head">
+  <div>
+    <h1>Projects</h1>
+    <div class="sub">One project per livestream. Pick up where you left off.</div>
   </div>
-  <div class="stat accent">
-    <div class="stat-label">Active projects</div>
-    <div class="stat-value">{{ stats.active_projects }}</div>
-    <div class="stat-note">in production right now</div>
-  </div>
-  <div class="stat">
-    <div class="stat-label">Videos generated</div>
-    <div class="stat-value">{{ stats.videos_generated }}</div>
-    <div class="stat-note">{{ stats.approved_clips }} approved</div>
-  </div>
-  <div class="stat warn">
-    <div class="stat-label">Awaiting approval</div>
-    <div class="stat-value">{{ stats.awaiting_approval }}</div>
-    <div class="stat-note">rendered drafts to review</div>
-  </div>
-  <div class="stat ok">
-    <div class="stat-label">Completed deliveries</div>
-    <div class="stat-value">{{ stats.deliveries }}</div>
-    <div class="stat-note">{{ stats.delivered_projects }} delivered projects</div>
-  </div>
-  <div class="stat">
-    <div class="stat-label">Approved clips</div>
-    <div class="stat-value">{{ stats.approved_clips }}</div>
-    <div class="stat-note">{{ min_delivery }} required per delivery</div>
-  </div>
+  {% if cards %}<a class="btn btn-ghost" href="/projects">Search all projects</a>{% endif %}
 </div>
+{% endblock %}
 
-<div class="grid grid-3 section">
-  <div class="card span-2">
-    <div class="card-head">
-      <h2>Recent projects</h2>
-      <div style="display:flex; gap:8px">
-        <a class="btn btn-sm" href="/projects">All projects</a>
-        <a class="btn btn-sm btn-primary" href="/projects/new">+ New project</a>
+{% block content %}
+{% if running %}
+<div class="note section">
+  Working now: {% for r in running %}<a href="/projects/{{ r.project_id }}">{{ r.project }}</a> · {{ r.label }} {{ r.progress }}%{{ '; ' if not loop.last }}{% endfor %}
+</div>
+{% endif %}
+
+{% if cards %}
+<div class="project-grid">
+  {% for card in cards %}
+  {% set p = card.project %}
+  {% set a = card.journey.action %}
+  <article class="project-card">
+    <a class="cover" href="/projects/{{ p.id }}" tabindex="-1" aria-hidden="true">
+      {% if card.thumb %}<img src="/media/thumbnails/project_{{ p.id }}.jpg?v={{ card.thumb }}" alt="" loading="lazy">{% endif %}
+      <span class="pill {{ p.status | status_class }}">{{ p.status | project_label }}</span>
+    </a>
+    <div class="body">
+      <h3><a href="/projects/{{ p.id }}">{{ p.project_name }}</a></h3>
+      <div class="meta">
+        {{ p.client.name if p.client else 'No client' }} · {{ p.platform }}
+        {% if p.source_duration %} · {{ p.source_duration | fmt_duration }}{% endif %}
+      </div>
+      <div class="mini-track" aria-label="Progress: {{ card.journey.current.title if card.journey.current else 'done' }}">
+        {% for s in card.journey.steps %}<i class="{{ s.state }}" title="{{ s.title }}: {{ s.summary }}"></i>{% endfor %}
+      </div>
+      <div class="small muted">{{ a.hint }}</div>
+      <div class="next">
+        {% if a.busy %}
+          <a class="btn btn-sm" href="/projects/{{ p.id }}">{{ a.label }}</a>
+        {% elif a.method == 'post' %}
+          <form method="post" action="{{ a.url }}"><button class="btn btn-sm btn-primary">{{ a.label }}</button></form>
+        {% else %}
+          <a class="btn btn-sm {{ 'btn-primary' if p.status != 'DELIVERED' else '' }}" href="{{ a.url }}">{{ a.label }}</a>
+        {% endif %}
+        <a class="btn btn-sm btn-ghost" href="/projects/{{ p.id }}">Open</a>
       </div>
     </div>
-    {% if recent_projects %}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Project</th><th>Client</th><th>Status</th>
-            <th class="num">Duration</th><th class="num">Deadline</th><th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for p in recent_projects %}
-          <tr>
-            <td>
-              <a class="strong" href="/projects/{{ p.id }}">{{ p.project_name }}</a>
-              {% if p.is_demo %}<span class="pill badge-demo">demo</span>{% endif %}
-              <div class="tiny faint">{{ p.product_category }}</div>
-            </td>
-            <td class="muted">{{ p.client.name if p.client else '—' }}</td>
-            <td><span class="pill {{ p.status | status_class }}">{{ p.status.replace('_',' ') }}</span></td>
-            <td class="num mono">{{ p.source_duration | fmt_duration }}</td>
-            <td class="num">{{ p.deadline | fmt_date }}</td>
-            <td class="num"><a class="btn btn-sm" href="/projects/{{ p.id }}">Open</a></td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <div class="empty">
-      <strong>No projects yet</strong>
-      Create your first project to start turning a livestream into scored, captioned shorts.
-      <div style="margin-top:12px"><a class="btn btn-primary" href="/projects/new">Create a project</a></div>
-    </div>
-    {% endif %}
-  </div>
-
-  <div class="card">
-    <div class="card-head">
-      <h2>Quick start</h2>
-    </div>
-    {% set rp = recent_projects[0] if recent_projects else none %}
-    {% set rp_base = '/projects/' ~ rp.id if rp else '/projects' %}
-    {% set rp_clips = rp_base ~ '/clips' if rp else '/clips' %}
-    <ol class="quick-steps muted small" style="padding-left:18px; margin:6px 0 14px; line-height:2">
-      <li><a href="/projects/new">Create a client &amp; project</a></li>
-      <li><a href="{{ rp_base ~ '/upload' }}">Upload the livestream (max 4 hours)</a></li>
-      <li><a href="{{ rp_base }}">Transcribe — local Whisper or paste text</a></li>
-      <li><a href="{{ rp_base }}">Add product catalog + optional chat replay</a></li>
-      <li><a href="{{ rp_base }}">Analyse live-selling moments (local, no cloud)</a></li>
-      <li><a href="{{ rp_clips }}">Review scored candidates and select clips</a></li>
-      <li><a href="{{ rp_clips }}">Render 9:16 drafts with burned-in captions</a></li>
-      <li><a href="{{ rp_clips }}">Approve at least {{ min_delivery }}, then build the ZIP</a></li>
-    </ol>
-    {% if rp %}
-    <div class="field-hint" style="margin:-6px 0 12px">Steps 2–7 jump into your most recent project:
-      <a href="/projects/{{ rp.id }}">{{ rp.project_name }}</a></div>
-    {% endif %}
-    <a class="btn btn-primary btn-block" href="/projects/new">+ New project</a>
-    <div class="note" style="margin-top:12px">
-      Everything is stored on this machine: <span class="mono">{{ ffmpeg.message.split('.')[0] }}</span>
-    </div>
-  </div>
+  </article>
+  {% endfor %}
+  <a class="project-card new" href="/projects/new">
+    <strong style="font:600 1.15rem/1.3 var(--font-display); color:var(--text)">Start a new project</strong>
+    <span class="small" style="margin-top:6px">For your next livestream recording</span>
+  </a>
 </div>
-
-<div class="grid grid-2 section">
-  <div class="card">
-    <div class="card-head">
-      <h2>Processing jobs</h2>
-      <span class="card-sub">updates live</span>
-    </div>
-    <div id="dashboard-jobs"
-         data-jobs-url="/partials/jobs"
-         data-jobs-interval="3000">
-      <div class="note">Loading job status…</div>
-    </div>
-    {% if not pending_jobs and not recent_jobs %}
-    <div class="field-hint" style="margin-top:10px">No jobs have run yet on this machine.</div>
-    {% endif %}
-  </div>
-
-  <div class="card">
-    <div class="card-head">
-      <h2>System</h2>
-      <a class="btn btn-sm" href="/settings">Settings</a>
-    </div>
-    <dl class="kv">
-      <dt>FFmpeg / FFprobe</dt>
-      <dd>{% if ffmpeg.available %}<span class="pill pill-ok">available</span> <span class="tiny faint mono">{{ ffmpeg.ffmpeg }}</span>{% else %}<span class="pill pill-err">missing</span> <span class="tiny" style="color:#ffb3b6">{{ ffmpeg.message }}</span>{% endif %}</dd>
-      <dt>Whisper (STT)</dt>
-      <dd>{% if whisper.available %}<span class="pill pill-ok">installed</span>{% else %}<span class="pill pill-warn">not installed</span> <span class="tiny faint">manual transcript still works</span>{% endif %}</dd>
-      <dt>Ollama (copy polish, optional)</dt>
-      <dd>{% if ollama.available %}<span class="pill pill-ok">connected</span> <span class="tiny faint">{{ settings.ollama_model }}</span>{% else %}<span class="pill pill-warn">offline</span> <span class="tiny faint">{{ ollama.message }}</span>{% endif %}</dd>
-      <dt>Storage</dt>
-      <dd class="mono tiny">data/</dd>
-      <dt>Render mode</dt>
-      <dd><span class="pill pill-info">{{ settings.export_mode }}</span></dd>
-    </dl>
-  </div>
+{% else %}
+<div class="empty" style="padding:64px 20px">
+  <strong>Turn a livestream into sales clips</strong>
+  Add the recording, let the app find the moments that sell, check them, and download a ready-to-post ZIP.
+  <div><a class="btn btn-primary btn-lg" href="/projects/new">Start your first project</a></div>
 </div>
+{% endif %}
 
+{% if recent_deliveries %}
+<h2 class="section-title" style="margin-top:34px">Recent deliveries</h2>
+<div class="card" style="padding:6px 16px">
+  <table>
+    <tbody>
+      {% for d in recent_deliveries %}
+      <tr>
+        <td><a href="/projects/{{ d.project_id }}">{{ d.project.project_name if d.project else 'Deleted project' }}</a></td>
+        <td class="muted">{{ d.clip_count }} clips</td>
+        <td class="muted">{{ d.created_at | fmt_date(true) }}</td>
+        <td class="num"><a class="btn btn-sm" href="/deliveries/{{ d.id }}/download">Download ZIP</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 {% endblock %}
