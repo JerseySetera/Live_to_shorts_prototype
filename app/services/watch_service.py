@@ -122,7 +122,7 @@ def pick_and_render(db, project: Project) -> list[int]:
     """Choose the best clips (no look-alikes) and queue their renders."""
     from app.services import job_service
 
-    target = project.target_clip_count or config.CLIP_TARGET_COUNT
+    target = config.clip_target(project.target_clip_count, project.source_duration)
     chosen = [c for c in project.clips if c.status in status_service.SELECTED_STATUSES]
     for clip in sorted((c for c in project.clips if c.status == ClipStatus.CANDIDATE), key=lambda c: -c.score):
         if len(chosen) >= target:

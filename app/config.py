@@ -176,6 +176,10 @@ DEFAULT_SETTINGS: dict = {
     "clip_max_seconds": CLIP_MAX_DURATION,
     "clip_target_seconds": CLIP_TARGET_SECONDS,
     "max_candidates": 40,
+    # --- storage -------------------------------------------------------------
+    # Delete the recording of a Delivered/Archived project after this many
+    # days untouched (its clips stay). 0 keeps recordings forever.
+    "cleanup_after_days": 14,
     "quality_bar": 55,
     "analysis_audio": True,
     "analysis_visual": True,
@@ -292,6 +296,23 @@ def output_size() -> tuple[int, int]:
     if load_settings().get("export_mode") == "preview":
         return 540, 960
     return OUTPUT_WIDTH, OUTPUT_HEIGHT
+
+
+CLIPS_PER_HOUR = 7  # a busy hour of live selling has 7+ clip-worthy moments
+MAX_AUTO_CLIPS = 40
+
+
+def clip_target(project_target: int | None, source_duration: float | None) -> int:
+    """How many clips to pick for one live.
+
+    A number the seller typed on the project wins. Otherwise the default of
+    10 grows with the live: 7 per hour, so a 3-hour live gets 21, capped at 40.
+    """
+    target = int(project_target or CLIP_TARGET_COUNT)
+    if target != CLIP_TARGET_COUNT:
+        return target
+    hours = max(0.0, float(source_duration or 0.0)) / 3600
+    return max(CLIP_TARGET_COUNT, min(MAX_AUTO_CLIPS, round(hours * CLIPS_PER_HOUR)))
 
 
 def clip_limits() -> tuple[float, float, float]:

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block page_head %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow">Data Privacy Act (RA 10173)</div>
+    <h1>Privacy notice</h1>
+    <div class="sub">What Live Clip Studio keeps about you and your buyers, where it stays, and how to remove it.</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="card section" style="max-width:760px">
+  <h2>Everything stays on this computer</h2>
+  <p>Videos, transcripts, clips and order lists are saved only in this folder:</p>
+  <p><code>{{ data_dir }}</code></p>
+  <p>The app has no account and sends nothing to the internet. Speech-to-text and analysis run on this PC.
+    The only network feature is <strong>Send to phone</strong>, which you start yourself; it serves approved clips
+    on your home Wi-Fi behind a random link and stops after 30 minutes.</p>
+
+  <h2>Your buyers' personal data</h2>
+  <p>When a live is transcribed, the <strong>Mine Board</strong> picks up what buyers said or what you read out:
+    their names or handles, the item, size and colour they claimed. That is personal data under the Data Privacy Act,
+    and <strong>you, the seller, are its controller</strong>. Use it only to confirm and deliver those orders.</p>
+  <ul>
+    <li>Tell buyers during your live that you note names to process orders.</li>
+    <li>Do not share the order list or transcript with anyone who does not handle the orders.</li>
+    <li>A buyer may ask you what you hold about them, or ask you to delete it. You can edit or clear their line
+      on the Mine Board, or delete the whole project.</li>
+    <li>Delete projects you no longer need. <a href="/settings#storage">Storage cleanup</a> removes old videos
+      automatically; deleting a project removes its transcript and order list too.</li>
+  </ul>
+
+  <h2>Clips you post</h2>
+  <p>Before a clip is posted you confirm you have the right to use the footage and any music in it.
+    Faces and voices of other people in the live are part of the clip, so check before posting.</p>
+
+  <h2>Problem reports</h2>
+  <p>A problem report contains the app log, PC specs and settings. It contains no videos, transcripts,
+    product data, buyer names or project names, and it is only sent if you send it yourself.</p>
+
+  <h2>Protection on this PC</h2>
+  <p>The app only answers this computer's own browser. Other websites cannot open its pages, read its order lists,
+    or play its videos. Anyone who can use this PC's Windows account can open the data folder, so keep the PC locked.</p>
+</section>
+{% endblock %}

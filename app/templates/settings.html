@@ -216,6 +216,28 @@
       </form>
     </section>
 
+    <section class="card section" id="storage">
+      <h2>Storage</h2>
+      <p class="small muted" style="margin-top:0">A three-hour live takes 5–10 GB. Once a project is Delivered or Archived,
+        its original recording can go; the clips, transcript and Mine Board stay.</p>
+      {% if storage.low %}<div class="flash flash-err" style="margin-bottom:12px">Only {{ storage.free }} free on this drive. Clean up before your next live.</div>{% endif %}
+      <dl class="kv">
+        {% for label, size in storage.rows %}<dt>{{ label }}</dt><dd>{{ size }}</dd>{% endfor %}
+        <dt><strong>Total</strong></dt><dd><strong>{{ storage.total }}</strong></dd>
+        <dt>Free on drive</dt><dd>{{ storage.free }}</dd>
+      </dl>
+      <form method="post" action="/settings/storage">
+        <div class="field"><label for="st-days">Delete recordings of finished projects after (days, 0 = never)</label>
+          <input id="st-days" type="number" name="cleanup_after_days" min="0" max="365" value="{{ storage.days }}"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn">Save</button>
+          <button class="btn btn-primary" name="clean_now" value="1">Free up space now</button>
+        </div>
+        <p class="small faint" style="margin-bottom:0">Also runs each time the app starts. Replaced recordings and temporary files go after a day.
+          Recordings you linked from another folder are never deleted, only unlinked.</p>
+      </form>
+    </section>
+
     <section class="card section" id="brands-link">
       <h2>Brands</h2>
       <p class="small muted" style="margin-top:0">Your shop's @handle, logo, colour, caption style and "LIVE ulit" teaser,

@@ -780,3 +780,6 @@ dialog::backdrop { background: rgba(23, 21, 28, .45); backdrop-filter: blur(2px)
 .tx-row input.tx-text:hover { border-color: var(--line); }
 .tx-row input.tx-text:focus { border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); }
 .tx-row input.tx-text.is-changed { border-color: var(--accent); background: var(--accent-soft); }
+
+.app-footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--line, rgba(127,127,127,.2));text-align:center}
+.app-footer a{color:inherit;text-decoration:underline}

@@ -398,7 +398,7 @@ def _seed_delivery(db: Session, project: Project) -> str:
     if not config.ffmpeg_info()["available"]:
         return "FFmpeg not available - skipped rendering (re-run with FFmpeg installed for the full demo)."
 
-    target_count = project.target_clip_count or config.CLIP_TARGET_COUNT
+    target_count = config.clip_target(project.target_clip_count, project.source_duration)
     chosen = sorted(project.clips, key=lambda c: (-c.score, c.sort_order, c.start_time))[:target_count]
     if len(chosen) < config.MIN_DELIVERY_CLIPS:
         return "Not enough demo candidates to render."

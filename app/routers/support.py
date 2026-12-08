@@ -15,7 +15,7 @@ import subprocess
 import zipfile
 from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -107,3 +107,11 @@ def problem_report(db: Session = Depends(get_db)):
         buffer, media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
+
+
+@router.get("/privacy")
+def privacy(request: Request):
+    """Plain-language privacy notice (Philippine Data Privacy Act, RA 10173)."""
+    from app.deps import render
+
+    return render(request, "privacy.html", {"page_title": "Privacy", "data_dir": str(config.DATA_DIR)})

@@ -84,7 +84,7 @@ def clip_review(request: Request, project_id: int, db: Session = Depends(get_db)
             "pause_mode": str(config.load_settings().get("pause_removal", "gentle")),
             "categories": config.CLIP_CATEGORIES,
             "products": sorted(project.products, key=lambda p: p.sort_order),
-            "target_count": project.target_clip_count or config.CLIP_TARGET_COUNT,
+            "target_count": config.clip_target(project.target_clip_count, project.source_duration),
             "min_delivery": MIN_DELIVERY,
             "clip_min": int(config.clip_limits()[0]),
             "clip_max": int(config.clip_limits()[1]),

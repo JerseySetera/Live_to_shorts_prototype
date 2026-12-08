@@ -222,7 +222,7 @@ def project_detail(request: Request, project_id: int, db: Session = Depends(get_
             "products": sorted(project.products, key=lambda p: p.sort_order),
             "analysis": analysis,
             "min_delivery": config.MIN_DELIVERY_CLIPS,
-            "target_count": project.target_clip_count or config.CLIP_TARGET_COUNT,
+            "target_count": config.clip_target(project.target_clip_count, project.source_duration),
             "avg_score": round(sum(scores) / len(scores), 1) if scores else 0.0,
             "thumb_exists": thumb.exists(),
             "transcript": transcript,
@@ -313,6 +313,7 @@ async def delete_project(request: Request, project_id: int, db: Session = Depend
     file_service.delete_path(config.CHAT_DIR / f"project_{project_id}")
     file_service.delete_path(config.PRODUCTS_DIR / f"project_{project_id}")
     file_service.delete_path(config.ANALYSIS_DIR / f"project_{project_id}.json")
+    file_service.drop_proxy(project_id)
     for clip in list(project.clips):
         file_service.delete_path(config.CLIPS_DIR / f"clip_{clip.id}")
     for delivery in list(project.deliveries):

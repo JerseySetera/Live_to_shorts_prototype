@@ -17,7 +17,7 @@ from app import config
 from app.deps import parse_timestamp
 
 ALLOWED_CATEGORIES = list(config.CLIP_CATEGORIES)
-MAX_SUGGESTIONS = 20
+MAX_SUGGESTIONS = 40
 WINDOW_CHARS = 6000
 # Local models on CPU need minutes, not seconds, for a full suggestion list.
 OLLAMA_TIMEOUT = 600.0

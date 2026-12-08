@@ -8,7 +8,8 @@ from fastapi import APIRouter, Request
 
 from app import config
 from app.deps import redirect_with, render
-from app.services import ass_service, transcription_service, watch_service
+from app.database import SessionLocal
+from app.services import ass_service, cleanup_service, transcription_service, watch_service
 
 
 def _brands() -> list:
@@ -75,6 +76,7 @@ def settings_page(request: Request):
             "caption_presets": ass_service.preset_choices(),
             "speech_model_ready": transcription_service.model_is_downloaded(),
             "memory": config.memory_info(),
+            "storage": cleanup_service.usage(),
             "current_preset": ass_service.resolve_preset(config.load_settings().get("caption_style")),
             "pause_modes": [
                 ("off", "Off - keep every pause"),
@@ -185,6 +187,26 @@ async def save_settings(request: Request):
         f"({config.output_size()[0]}x{config.output_size()[1]}), "
         f"quality bar {saved['quality_bar']}, target {saved['clip_target_count']} clips.",
     )
+
+
+@router.post("/settings/storage")
+async def save_storage(request: Request):
+    form = await request.form()
+    raw = str(form.get("cleanup_after_days", "") or "").strip()
+    days = max(0, min(365, int(raw))) if raw.isdigit() else cleanup_service.DEFAULT_DAYS
+    config.save_settings({"cleanup_after_days": days})
+    if not form.get("clean_now"):
+        return redirect_with("/settings#storage", msg="Storage cleanup saved.")
+    db = SessionLocal()
+    try:
+        result = cleanup_service.run(db, days=days)
+    finally:
+        db.close()
+    if not result.files:
+        return redirect_with("/settings#storage", msg="Nothing to clean up right now.")
+    extra = f" Recordings removed: {', '.join(result.sources)}." if result.sources else ""
+    return redirect_with("/settings#storage",
+                         msg=f"Freed {cleanup_service.human(result.freed)}.{extra} Clips were kept.")
 
 
 @router.post("/settings/overnight")

@@ -75,6 +75,12 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         recovered = job_service.recover_interrupted(db)
+        try:
+            from app.services import cleanup_service
+
+            cleanup_service.run(db)
+        except Exception:  # noqa: BLE001 - cleanup must never stop the app starting
+            logger.exception("Storage cleanup failed")
     finally:
         db.close()
 
@@ -135,6 +141,9 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    from app import security
+
+    app.middleware("http")(security.middleware)
     app.mount("/static", StaticFiles(directory=str(config.STATIC_DIR)), name="static")
 
     app.include_router(dashboard.router)
